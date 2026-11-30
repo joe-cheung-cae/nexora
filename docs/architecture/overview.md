@@ -1,6 +1,6 @@
 # Nexora 当前架构入口
 
-修订日期 `2026-11-26`。**这是唯一有效的架构入口。Kokkos Serial CPU 已实现参考状态生命周期、P1-04 字段访问与本地传输、P1-07 SPH 代表性切片，以及三维 WCSPH 的密度、压力、中心差分时间积分、恒定重力与 Adami 壁面。完整 Phase 1 仍开放。**
+修订日期 `2026-11-27`。**这是唯一有效的架构入口。Kokkos Serial CPU 已实现参考状态生命周期、P1-04 字段访问与本地传输、P1-07 SPH 代表性切片，以及三维 WCSPH 的密度、压力、中心差分时间积分、恒定重力与 Adami 壁面。完整 Phase 1 仍开放。**
 
 ## 1. 决策与文档效力
 
@@ -56,6 +56,8 @@ CLI 的 `validate`、`plan` 和 `run` 共用版本化 Reference case 预检。`r
 
 任何 `NEXORA_GPU_BACKEND` 值均被拒绝，旧 native CUDA 源文件休眠。OpenMP、CUDA/HIP 尚未实现。完整 SPH 求解器仍待验收，FVM/FEM/LBM/DEM/MBD 求解器、MPI halo 和持久 checkpoint 尚未实现。CI 先供应锁定的 Kokkos，再用本地安装验证 Serial。可选 MPI smoke 有独立配置。已运行的平台、配置和禁网记录见 [Serial CI 验证](serial-ci-validation.md)。
 
+WCSPH 和 Reference 的主机函数使用原生 `try`，块后的 `NEXORA_SOLVER_CATCH` 将异常转换为 `Status` 或 `Result<T>`。WCSPH 用 `solver::raise` 报告领域错误，用 `solver::require` 传播已有的失败状态。私有目标 `nexora_solver_errors` 按构建配置控制错误位置与步进信息的输出。各配置沿用相同的错误码、发布与回滚逻辑。[错误处理用法](host-error-handling-plan.md) · [构建配置](build-and-validation.md#host-solver-error-diagnostics)
+
 当前生产目标的直接依赖如下。
 
 ```mermaid
@@ -81,6 +83,10 @@ flowchart TD
   SP --> SM["methods_sph"]
   SM --> C
   SM --> K
+  SP --> E["solver_errors (private)"]
+  SM --> E
+  R --> E
+  E --> C
 ```
 
 实际源文件与 target 的完整证据见[源码盘点](migration-roadmap.md#source-inventory)。`tools/check_dependencies.py` 检查当前边界，其通过不证明下述目标图全部实现。

@@ -525,6 +525,9 @@ def verify_precision(args, profile, precision):
     check_ctest(logs / "ctest.xml", [
         "nexora_embedded_reference_profile",
         "nexora_sph_tank_trajectory_outputs",
+        "nexora_solver_error_tests.SolverErrors.ReportsTheThrowAndRequireCallSitesInDiagnosticBuilds",
+        "nexora_solver_error_tests.SolverErrors.MapsNativeExceptionsAndPropagatesUnmatchedTypes",
+        "nexora_solver_error_tests.SolverErrors.RejectsSuccessfulStatusAtTheThrowSite",
         "nexora_reference_tests.Reference.EulerConvergence",
         "nexora_reference_tests.Reference.NonDyadicStepMatchesEulerOracle",
         "nexora_sph_fixed_csr_tests.Sph.FrozenLayoutAndReorder",
@@ -544,6 +547,7 @@ def verify_precision(args, profile, precision):
         "nexora_sph_tests.SphCellGrid.IsolatedMassAndSmoothingLengthSetSelfDensity",
         "nexora_sph_tests.SphCellGrid.PairMirrorsAndRelativeVelocityReversalMatchAnalyticRatesAndForces",
         "nexora_sph_tests.SphCellGrid.AdmissionPrecedesRemapAndFollowsSharedQueryLifetime",
+        "nexora_sph_tests.SphCellGrid.AdmissionExceptionCannotPublishAnIncompleteGrid",
         "nexora_sph_tests.SphCellGrid.RebuildFallbackRespectsScratchLifetimes",
         "nexora_sph_tests.SphCellGrid.AssignmentKeepsReplacedArraysChargedUntilDeallocation",
         "nexora_sph_tests.SphCellGrid.CrossStepReuseAndRebuildMatchesExplicitCsr",
@@ -702,7 +706,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", required=True)
     parser.add_argument("--cxx", required=True)
-    parser.add_argument("--config", choices=("Debug", "Release"), required=True)
+    parser.add_argument("--config", choices=("Debug", "Release", "RelWithDebInfo"), required=True)
     subparsers = parser.add_subparsers(dest="action", required=True)
     subparsers.add_parser("cache-key")
     for action in ("provision", "verify"):

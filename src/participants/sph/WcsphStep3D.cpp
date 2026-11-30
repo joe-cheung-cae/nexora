@@ -2,10 +2,9 @@
 
 #include <algorithm>
 #include <data/EntityCapacity.hpp>
-#include <exception>
 #include <limits>
 #include <memory>
-#include <new>
+#include <solver/SolverErrors.hpp>
 #include <string>
 #include <utility>
 
@@ -15,29 +14,10 @@ using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t
 using Budget = detail::ResourceBudget;
 using Ticket = Budget::Ticket;
 using namespace SphBoundary;
-struct Failure { Status status; };
+using solver::require;
 
-void require(Status status) {
-    if (!status.ok())
-        throw Failure{std::move(status)};
-}
-template <class T> T require(Result<T> result) {
-    if (!result.ok())
-        throw Failure{result.status()};
-    return std::move(result).value();
-}
-template <class F> Status guarded(F&& operation) {
-    try {
-        operation();
-        return {};
-    } catch (const Failure& f) {
-        return f.status;
-    } catch (const std::bad_alloc&) {
-        return {StatusCode::resource_exhausted, "cannot allocate WCSPH step storage"};
-    } catch (const std::exception&) {
-        return {StatusCode::execution_failure, "WCSPH step operation failed"};
-    }
-}
+constexpr auto allocation_message = "cannot allocate WCSPH step storage";
+constexpr auto execution_message = "WCSPH step operation failed";
 
 template <class V> V allocate(const Kokkos::Serial& exec, const char* label, std::size_t n) {
     return V(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, std::string(label)), n);
@@ -118,7 +98,8 @@ void WcsphStep3D::capture_groups(const std::vector<WallGroupInput3D>& inputs) {
     std::size_t bytes = wall_count_ * sizeof(WallParticle3D);
     const auto add_bytes = [&](std::size_t extra) {
         if (extra > std::numeric_limits<std::size_t>::max() - bytes)
-            throw Failure{{StatusCode::resource_exhausted, "WCSPH wall group storage exceeds capacity"}};
+            solver::raise(
+                Status{StatusCode::resource_exhausted, "WCSPH wall group storage exceeds capacity"});
         bytes += extra;
     };
     add_bytes(groups);
@@ -130,7 +111,7 @@ void WcsphStep3D::capture_groups(const std::vector<WallGroupInput3D>& inputs) {
     walls_.reserve(inputs.size());
     for (const auto& input : inputs) {
         if (std::any_of(walls_.begin(), walls_.end(), [&](const auto& g) { return g.id == input.id; }))
-            throw Failure{{StatusCode::invalid_argument, "duplicate WCSPH wall group ID"}};
+            solver::raise(Status{StatusCode::invalid_argument, "duplicate WCSPH wall group ID"});
         auto particles = require(SolidWallBoundary3D::capture_for_grid(
             exec_, input.particles, input.trajectory.has_value()));
         if (input.trajectory) {
@@ -254,108 +235,108 @@ Status WcsphStep3D::initialize_state(const ParticleFields3D& fluid,
                                      const Velocity3D::const_type& velocity,
                                      const Values::const_type& density,
                                      const std::vector<WallGroupInput3D>& initial_walls,
-                                     WcsphState3D& candidate, const BindFields3D& bind) {
-    return guarded([&] {
-        require(parameters_.validate());
-        const auto nf = fluid.position.extent(0);
-        if (!valid_extent(nf, fluid.position, fluid.ids, fluid.mass, fluid.ghost, velocity, density))
-            throw Failure{{StatusCode::invalid_argument, "WCSPH fluid field extents disagree"}};
-        std::size_t remaining = std::numeric_limits<LocalIndex>::max();
-        const auto admit_sources = [&](std::size_t count) {
-            if (count > remaining)
-                throw Failure{{StatusCode::resource_exhausted, "WCSPH source count exceeds capacity"}};
-            remaining -= count;
-        };
-        admit_sources(nf);
-        for (const auto& group : initial_walls)
-            admit_sources(group.particles.ids.extent(0));
-        wall_count_ = std::numeric_limits<LocalIndex>::max() - remaining - nf;
-        std::size_t ghosts{};
-        Kokkos::parallel_reduce("sph.wall.validate_ownership", Policy(exec_, 0, nf),
-            [&](std::size_t i, std::size_t& count) { count += fluid.ghost(i) != 0; }, ghosts);
-        if (ghosts)
-            throw Failure{{StatusCode::unsupported, "WCSPH requires all-owned fluid input"}};
-        capture_groups(initial_walls);
-        const auto phases = phase_storage(candidate);
-        for (const auto& group : walls_)
-            if (const auto* moving = group.moving()) {
-                const auto time = moving->initial_time();
-                phases(group.phase_index) = {group.id, time, require(moving->initial_step_limit())};
-            }
-        candidate.wall_phases = phases;
-        const auto samples = sample_wall_motion(candidate, nf ? WallMotionUse3D::full : WallMotionUse3D::position);
-        const auto capture_walls = [&](const auto& position, const auto& mass,
-                                       const auto& ids, const auto& ghost) {
-            std::size_t offset = nf;
-            for (const auto& group : walls_) {
-                const auto& particles = group.source().particles();
-                const auto count = particles.extent(0);
-                const auto write = [&](std::size_t w, const std::array<real, 3>& x) {
-                    const auto i = offset + w;
-                    ghost(i) = 1;
-                    ids(i) = particles(w).id;
-                    mass(i) = particles(w).mass;
-                    for (int k = 0; k < 3; ++k)
-                        position(i, k) = x[k];
-                };
-                if (group.moving()) {
-                    // Grid assembly validates the sampled coordinates before publication.
-                    Kokkos::parallel_for("sph.geometry.capture_moving_walls", Policy(exec_, 0, count),
-                        [&](std::size_t w) {
-                            write(w, samples.values(group.phase_index).position(particles(w).reference_position));
-                        });
-                } else {
-                    // The initial grid validates fixed coordinates and masses.
-                    Kokkos::parallel_for("sph.geometry.capture_fixed_walls", Policy(exec_, 0, count),
-                        [&](std::size_t w) { write(w, particles(w).reference_position); });
-                }
-                offset += count;
-            }
-        };
-        {
-            std::optional<InitialInput> captured;
-            if (wall_count_)
-                captured.emplace(capture_input(exec_, budget_, fluid, wall_count_, capture_walls));
-            const auto admit = [&](CellGrid::StorageGroup, std::size_t bytes) { return budget_.reserve(bytes); };
-            auto grid = require(CellGrid::build_initial(exec_, captured ? captured->fields : fluid,
-                                                        nf, max_cells_, admit,
-                                                        parameters_.smoothing_length));
-            auto& geometry = candidate.geometry;
-            if (grid.input_is_sorted()) {
-                geometry.particle_storage = grid.field_storage();
-                geometry.input = grid.fields();
-            } else {
-                if (!captured)
-                    captured.emplace(capture_input(exec_, budget_, fluid, 0, capture_walls));
-                geometry.particle_storage.fill(captured->ticket);
-                geometry.input = captured->fields;
-            }
-            require(establish_owned_rows(exec_, geometry, grid.owned_slots(), grid.sorted_to_input(),
-                                         [&](std::size_t bytes) { return budget_.reserve(bytes); }));
-            committed_grid_ = std::make_unique<CellGrid>(std::move(grid));
+                                     WcsphState3D& candidate, const BindFields3D& bind) try {
+    require(parameters_.validate());
+    const auto nf = fluid.position.extent(0);
+    if (!valid_extent(nf, fluid.position, fluid.ids, fluid.mass, fluid.ghost, velocity, density))
+        solver::raise(Status{StatusCode::invalid_argument, "WCSPH fluid field extents disagree"});
+    std::size_t remaining = std::numeric_limits<LocalIndex>::max();
+    const auto admit_sources = [&](std::size_t count) {
+        if (count > remaining)
+            solver::raise(Status{StatusCode::resource_exhausted, "WCSPH source count exceeds capacity"});
+        remaining -= count;
+    };
+    admit_sources(nf);
+    for (const auto& group : initial_walls)
+        admit_sources(group.particles.ids.extent(0));
+    wall_count_ = std::numeric_limits<LocalIndex>::max() - remaining - nf;
+    std::size_t ghosts{};
+    Kokkos::parallel_reduce("sph.wall.validate_ownership", Policy(exec_, 0, nf),
+        [&](std::size_t i, std::size_t& count) { count += fluid.ghost(i) != 0; }, ghosts);
+    if (ghosts)
+        solver::raise(Status{StatusCode::unsupported, "WCSPH requires all-owned fluid input"});
+    capture_groups(initial_walls);
+    const auto phases = phase_storage(candidate);
+    for (const auto& group : walls_)
+        if (const auto* moving = group.moving()) {
+            const auto time = moving->initial_time();
+            phases(group.phase_index) = {group.id, time, require(moving->initial_step_limit())};
         }
-        stamp_geometry(candidate);
-        const auto& map = candidate.geometry.owned_row_to_input;
-        const auto rows = Policy(exec_, 0, map.extent(0));
-        require(bind(FieldGroup3D::density,
-            [&](const StepOutputs3D& out) -> Status {
-                Kokkos::parallel_for("sph.continuity.initial_density", rows,
-                    [&](std::size_t r) { out.density(r) = density(map(r)); });
-                return {};
-            }, {}));
-        real largest_speed_squared{};
-        require(bind(FieldGroup3D::velocity,
-            [&](const StepOutputs3D& out) -> Status {
-                const auto speed = central_difference_step::capture_velocity(exec_, map, velocity, out.velocity);
-                if (speed.ok())
-                    largest_speed_squared = speed.value();
-                return speed.status();
-            }, {}));
-        evaluate_density_rate(candidate, *committed_grid_, samples);
-        evaluate_pressure_acceleration(candidate, *committed_grid_, bind, samples, true);
-        set_next_step(candidate, largest_speed_squared);
-    });
-}
+    candidate.wall_phases = phases;
+    const auto samples = sample_wall_motion(candidate, nf ? WallMotionUse3D::full : WallMotionUse3D::position);
+    const auto capture_walls = [&](const auto& position, const auto& mass,
+                                   const auto& ids, const auto& ghost) {
+        std::size_t offset = nf;
+        for (const auto& group : walls_) {
+            const auto& particles = group.source().particles();
+            const auto count = particles.extent(0);
+            const auto write = [&](std::size_t w, const std::array<real, 3>& x) {
+                const auto i = offset + w;
+                ghost(i) = 1;
+                ids(i) = particles(w).id;
+                mass(i) = particles(w).mass;
+                for (int k = 0; k < 3; ++k)
+                    position(i, k) = x[k];
+            };
+            if (group.moving()) {
+                // Grid assembly validates the sampled coordinates before publication.
+                Kokkos::parallel_for("sph.geometry.capture_moving_walls", Policy(exec_, 0, count),
+                    [&](std::size_t w) {
+                        write(w, samples.values(group.phase_index).position(particles(w).reference_position));
+                    });
+            } else {
+                // The initial grid validates fixed coordinates and masses.
+                Kokkos::parallel_for("sph.geometry.capture_fixed_walls", Policy(exec_, 0, count),
+                    [&](std::size_t w) { write(w, particles(w).reference_position); });
+            }
+            offset += count;
+        }
+    };
+    {
+        std::optional<InitialInput> captured;
+        if (wall_count_)
+            captured.emplace(capture_input(exec_, budget_, fluid, wall_count_, capture_walls));
+        const auto admit = [&](CellGrid::StorageGroup, std::size_t bytes) { return budget_.reserve(bytes); };
+        auto grid = require(CellGrid::build_initial(exec_, captured ? captured->fields : fluid,
+                                                    nf, max_cells_, admit,
+                                                    parameters_.smoothing_length));
+        auto& geometry = candidate.geometry;
+        if (grid.input_is_sorted()) {
+            geometry.particle_storage = grid.field_storage();
+            geometry.input = grid.fields();
+        } else {
+            if (!captured)
+                captured.emplace(capture_input(exec_, budget_, fluid, 0, capture_walls));
+            geometry.particle_storage.fill(captured->ticket);
+            geometry.input = captured->fields;
+        }
+        require(establish_owned_rows(exec_, geometry, grid.owned_slots(), grid.sorted_to_input(),
+                                     [&](std::size_t bytes) { return budget_.reserve(bytes); }));
+        committed_grid_ = std::make_unique<CellGrid>(std::move(grid));
+    }
+    stamp_geometry(candidate);
+    const auto& map = candidate.geometry.owned_row_to_input;
+    const auto rows = Policy(exec_, 0, map.extent(0));
+    require(bind(FieldGroup3D::density,
+        [&](const StepOutputs3D& out) -> Status {
+            Kokkos::parallel_for("sph.continuity.initial_density", rows,
+                [&](std::size_t r) { out.density(r) = density(map(r)); });
+            return {};
+        }, {}));
+    real largest_speed_squared{};
+    require(bind(FieldGroup3D::velocity,
+        [&](const StepOutputs3D& out) -> Status {
+            const auto speed = central_difference_step::capture_velocity(exec_, map, velocity, out.velocity);
+            if (speed.ok())
+                largest_speed_squared = speed.value();
+            return speed.status();
+        }, {}));
+    evaluate_density_rate(candidate, *committed_grid_, samples);
+    evaluate_pressure_acceleration(candidate, *committed_grid_, bind, samples, true);
+    set_next_step(candidate, largest_speed_squared);
+    return {};
+} NEXORA_SOLVER_CATCH(allocation_message, execution_message,
+    solver::StepContext{candidate.stamp.accepted_version.value(), candidate.stamp.time.physical_time})
 
 WcsphStep3D::WallMotions WcsphStep3D::advance_wall_motion(const WcsphState3D& current,
                                                           double duration, WcsphState3D& candidate) {
@@ -396,7 +377,7 @@ std::unique_ptr<CellGrid> WcsphStep3D::advance_positions_and_update_neighbors(
     write_wall_positions(sources, wall_motion, positions->values);
     auto updated = old_grid.update_positions(exec_, positions->values, max_cells_, admit_grid);
     if (updated.status().code() == StatusCode::invalid_argument)
-        throw Failure{{StatusCode::numerical_failure, "invalid drifted WCSPH position"}};
+        solver::raise(Status{StatusCode::numerical_failure, "invalid drifted WCSPH position"});
     auto next_grid = std::make_unique<CellGrid>(require(std::move(updated)));
     auto& geometry = candidate.geometry;
     if (next_grid->input_is_sorted()) {
@@ -532,18 +513,22 @@ Status WcsphStep3D::try_step(const TimeInterval& interval, const WcsphState3D& c
     if (!(dt > 0))
         return {StatusCode::invalid_argument, "WCSPH step rounds to zero in real precision"};
 
-    const auto status = guarded([&] {
-        // The accepted continuity rate and pressure force already include the wall at t_n.
-        // Build the endpoint grid first to write fluid values in t_{n+1} owned-row order.
-        const auto end_wall_motion = advance_wall_motion(current, duration, candidate);
-        auto end_grid = advance_positions_and_update_neighbors(current, dt, end_wall_motion, candidate);
-        const real largest_speed_squared = advance_density_and_velocity(current, duration, candidate, bind);
-        evaluate_density_rate(candidate, *end_grid, end_wall_motion);
-        evaluate_pressure_acceleration(candidate, *end_grid, bind, end_wall_motion);
-        set_next_step(candidate, largest_speed_squared);
-        candidate.history.density_rate = current.density_rate;
-        committed_grid_ = std::move(end_grid);
-    });
+    auto status = [&]() -> Status {
+        try {
+            // The accepted continuity rate and pressure force already include the wall at t_n.
+            // Build the endpoint grid first to write fluid values in t_{n+1} owned-row order.
+            const auto end_wall_motion = advance_wall_motion(current, duration, candidate);
+            auto end_grid = advance_positions_and_update_neighbors(current, dt, end_wall_motion, candidate);
+            const real largest_speed_squared = advance_density_and_velocity(current, duration, candidate, bind);
+            evaluate_density_rate(candidate, *end_grid, end_wall_motion);
+            evaluate_pressure_acceleration(candidate, *end_grid, bind, end_wall_motion);
+            set_next_step(candidate, largest_speed_squared);
+            candidate.history.density_rate = current.density_rate;
+            committed_grid_ = std::move(end_grid);
+            return {};
+        } NEXORA_SOLVER_CATCH(allocation_message, execution_message,
+            solver::StepContext{candidate.stamp.accepted_version.value(), interval.end})
+    }();
     if (!status.ok())
         release_position_buffer();
     return status;
