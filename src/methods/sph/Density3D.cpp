@@ -1,7 +1,6 @@
 #include "Density3D.hpp"
+#include <solver/SolverErrors.hpp>
 
-#include <limits>
-#include <new>
 #include <numbers>
 
 namespace nexora::sph {
@@ -17,11 +16,11 @@ real density_at_slot_3d(const NeighborView3D& grid, LocalIndex self) {
 
 Status evaluate_density_3d(const Kokkos::Serial& exec, const NeighborView3D& grid,
                            const Values& density) {
-    const auto rows = grid.owned_slots();
-    if (rows.extent(0) != density.extent(0))
+    if (grid.owned_slots().extent(0) != density.extent(0))
         return {StatusCode::invalid_argument, "3D SPH density must have one value per owned row"};
     using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
     try {
+        const auto rows = grid.owned_slots();
         std::size_t invalid = 0;
         Kokkos::parallel_reduce(
             "sph.grid.density_3d", Policy(exec, 0, rows.extent(0)),
@@ -36,11 +35,8 @@ Status evaluate_density_3d(const Kokkos::Serial& exec, const NeighborView3D& gri
         if (invalid != 0)
             return Status{StatusCode::numerical_failure, "3D SPH density exceeds real range"};
         return {};
-    } catch (const std::bad_alloc&) {
-        return Status{StatusCode::resource_exhausted, "cannot allocate 3D SPH density"};
-    } catch (const std::exception&) {
-        return Status{StatusCode::execution_failure, "cannot evaluate 3D SPH density"};
-    }
+    } NEXORA_SOLVER_CATCH("cannot allocate 3D SPH density",
+                          "cannot evaluate 3D SPH density")
 }
 
 } // namespace nexora::sph

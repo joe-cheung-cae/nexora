@@ -7,7 +7,6 @@ add_library(nexora_lepton STATIC
     src/Parser.cpp
 )
 target_include_directories(nexora_lepton SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_compile_features(nexora_lepton PUBLIC cxx_std_20)
-target_compile_definitions(nexora_lepton PRIVATE LEPTON_BUILDING_STATIC_LIBRARY
-    PUBLIC LEPTON_USE_STATIC_LIBRARIES)
+# Lepton and its consumers both need dllimport suppressed when linking statically on MSVC.
+target_compile_definitions(nexora_lepton PUBLIC LEPTON_USE_STATIC_LIBRARIES)
 set_target_properties(nexora_lepton PROPERTIES POSITION_INDEPENDENT_CODE ON)

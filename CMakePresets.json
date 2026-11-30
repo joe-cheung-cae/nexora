@@ -13,9 +13,7 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "BUILD_TESTING": "ON",
-        "CMAKE_CXX_EXTENSIONS": "OFF",
         "CMAKE_CXX_STANDARD": "20",
-        "CMAKE_CXX_STANDARD_REQUIRED": "ON",
         "NEXORA_ENABLE_DOUBLE_PRECISION": "OFF",
         "NEXORA_ENABLE_MPI": "OFF"
       }
@@ -33,6 +31,12 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "cpu-relwithdebinfo",
+      "displayName": "CPU RelWithDebInfo",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
+    },
+    {
       "name": "mpi-debug",
       "displayName": "CPU with MPI C API probe",
       "inherits": "cpu-debug",
@@ -42,6 +46,7 @@
   "buildPresets": [
     { "name": "cpu-debug", "configurePreset": "cpu-debug" },
     { "name": "cpu-release", "configurePreset": "cpu-release" },
+    { "name": "cpu-relwithdebinfo", "configurePreset": "cpu-relwithdebinfo" },
     { "name": "mpi-debug", "configurePreset": "mpi-debug" }
   ],
   "testPresets": [
@@ -53,6 +58,7 @@
     },
     { "name": "cpu-debug", "configurePreset": "cpu-debug", "inherits": "test-defaults" },
     { "name": "cpu-release", "configurePreset": "cpu-release", "inherits": "test-defaults" },
+    { "name": "cpu-relwithdebinfo", "configurePreset": "cpu-relwithdebinfo", "inherits": "test-defaults" },
     { "name": "mpi-debug", "configurePreset": "mpi-debug", "inherits": "test-defaults" }
   ]
 }

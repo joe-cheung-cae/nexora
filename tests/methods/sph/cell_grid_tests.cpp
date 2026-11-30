@@ -174,6 +174,31 @@ std::vector<Particle> budget_particles() {
     return result;
 }
 
+TEST(SphCellGrid, AdmissionExceptionCannotPublishAnIncompleteGrid) {
+    using Grid = sph::CellGrid;
+    struct AdmissionFailure : std::runtime_error, Status {
+        AdmissionFailure() : std::runtime_error("could not admit mass storage") {}
+    };
+    const Fields input({{{0, 0, 0}, 1, 3, 0}});
+    detail::ResourceBudget budget;
+    for (const bool allocation_failure : {false, true}) {
+        const auto admit = [&](Grid::StorageGroup group, std::size_t bytes) -> Result<Grid::Ticket> {
+            if (group != Grid::StorageGroup::mass)
+                return budget.reserve(bytes);
+            if (allocation_failure)
+                throw CallbackAllocationFailure("could not allocate mass storage");
+            throw AdmissionFailure{};
+        };
+        const auto result = Grid::build(Kokkos::Serial{}, input.get(), 1, admit);
+        EXPECT_FALSE(result.ok());
+        EXPECT_EQ(result.status().code(), allocation_failure ? StatusCode::resource_exhausted
+                                                             : StatusCode::execution_failure);
+        EXPECT_EQ(result.status().message(), allocation_failure ? "cannot allocate 3D SPH cell grid"
+                                                                : "cannot build 3D SPH cell grid");
+        EXPECT_EQ(budget.usage().controlled_bytes, 0u);
+    }
+}
+
 TEST(SphCellGrid, AdmissionPrecedesRemapAndFollowsSharedQueryLifetime) {
     using Grid = sph::CellGrid;
     using Group = Grid::StorageGroup;

@@ -11,6 +11,8 @@ file(WRITE "${scratch}/source/CMakeLists.txt"
     "endif()\n"
     "add_subdirectory(\"${project_source}\" nexora)\n")
 
+# Generate only the CTest configuration so the embedded build can use a single-config Kokkos install.
+set(ENV{CMAKE_CONFIGURATION_TYPES} "${config}")
 set(configure_args -G "${generator}"
     "-DCMAKE_MAKE_PROGRAM=${make_program}"
     "-DCMAKE_C_COMPILER=${c_compiler}"

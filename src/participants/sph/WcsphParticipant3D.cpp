@@ -3,7 +3,9 @@
 #include <cmath>
 #include <data/EntityCapacity.hpp>
 #include <data/FieldIssuer.hpp>
+#include <exception>
 #include <new>
+#include <solver/SolverErrors.hpp>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -11,27 +13,10 @@
 namespace nexora::sph {
 namespace {
 
-struct Failure {
-    Status status;
-};
+using solver::require;
 
-template <class T> T require(Result<T> result) {
-    if (!result.ok())
-        throw Failure{result.status()};
-    return std::move(result).value();
-}
-
-template <class F> auto guarded(F&& operation) -> decltype(operation()) {
-    try {
-        return operation();
-    } catch (const Failure& error) {
-        return error.status;
-    } catch (const std::bad_alloc&) {
-        return Status{StatusCode::resource_exhausted, "cannot allocate 3D SPH participant state"};
-    } catch (const std::exception&) {
-        return Status{StatusCode::execution_failure, "3D SPH participant operation failed"};
-    }
-}
+constexpr auto allocation_message = "cannot allocate 3D SPH participant state";
+constexpr auto execution_message = "3D SPH participant operation failed";
 
 FieldDescriptor particle_field(FieldId id, const char* name, const char* units,
                                std::size_t components, FieldAccess access) {
@@ -145,8 +130,8 @@ WcsphParticipant3D::WcsphParticipant3D(ParticleFields3D fluid, std::size_t max_c
 
 BindFields3D WcsphParticipant3D::bind_fields(WcsphState3D& candidate) const {
     return [this, &candidate](FieldGroup3D group, const FieldWrite3D& write,
-                              const std::function<bool()>& evict_unused) {
-        return guarded([&]() -> Status {
+                              const std::function<bool()>& evict_unused) -> Status {
+        try {
             const auto rows = candidate.geometry.owned_row_to_input.extent(0);
             const auto& stamp = candidate.stamp;
             const auto reserve = [&](std::size_t components) {
@@ -214,7 +199,11 @@ BindFields3D WcsphParticipant3D::bind_fields(WcsphState3D& candidate) const {
             candidate.velocity_storage = std::move(storage);
             candidate.velocity.emplace(std::move(velocity));
             return {};
-        });
+        } catch (const std::bad_alloc&) {
+            return {StatusCode::resource_exhausted, allocation_message};
+        } catch (const std::exception&) {
+            return {StatusCode::execution_failure, execution_message};
+        }
     };
 }
 
@@ -236,23 +225,25 @@ Status WcsphParticipant3D::initialize_at_finite_time(double time) {
                 "3D SPH initialization requires a new participant and active Kokkos"};
 
     const ActiveScope evaluation(active_);
-    const auto result = guarded([&]() -> Status {
-        step_.emplace(exec_.emplace(), budget_, max_cells_, parameters_);
-        auto candidate = std::make_unique<WcsphState3D>();
-        auto& stamp = candidate->stamp;
-        stamp.accepted = true;
-        stamp.time.physical_time = stamp.valid_from = stamp.valid_until = time;
-        if (auto status = step_->initialize_state(initial_, initial_velocity_, initial_density_,
-                                                  initial_walls_, *candidate, bind_fields(*candidate));
-            !status.ok())
-            return status;
-        accepted_ = std::move(candidate);
-        initial_ = {};
-        initial_velocity_ = {};
-        initial_density_ = {};
-        decltype(initial_walls_){}.swap(initial_walls_);
-        return {};
-    });
+    const auto result = [&]() -> Status {
+        try {
+            step_.emplace(exec_.emplace(), budget_, max_cells_, parameters_);
+            auto candidate = std::make_unique<WcsphState3D>();
+            auto& stamp = candidate->stamp;
+            stamp.accepted = true;
+            stamp.time.physical_time = stamp.valid_from = stamp.valid_until = time;
+            if (auto status = step_->initialize_state(initial_, initial_velocity_, initial_density_,
+                                                      initial_walls_, *candidate, bind_fields(*candidate));
+                !status.ok())
+                return status;
+            accepted_ = std::move(candidate);
+            initial_ = {};
+            initial_velocity_ = {};
+            initial_density_ = {};
+            decltype(initial_walls_){}.swap(initial_walls_);
+            return {};
+        } NEXORA_SOLVER_CATCH(allocation_message, execution_message)
+    }();
     if (!result.ok()) {
         step_.reset();
         exec_.reset();
@@ -267,7 +258,7 @@ Status WcsphParticipant3D::do_step(const TimeInterval& interval) {
         return {StatusCode::invalid_argument, "3D SPH step must begin at the accepted time"};
 
     const ActiveScope evaluation(active_);
-    return guarded([&]() -> Status {
+    try {
         auto candidate = std::make_unique<WcsphState3D>();
         auto& stamp = candidate->stamp;
         stamp.accepted = true;
@@ -282,7 +273,7 @@ Status WcsphParticipant3D::do_step(const TimeInterval& interval) {
         static_cast<FluidTimeLevel3D&>(candidate->history) = std::move(*accepted_);
         accepted_ = std::move(candidate);
         return {};
-    });
+    } NEXORA_SOLVER_CATCH(allocation_message, execution_message)
 }
 
 Status WcsphParticipant3D::finalize() {

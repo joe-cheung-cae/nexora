@@ -1,11 +1,12 @@
 #include "CellGrid.hpp"
+#include <solver/SolverErrors.hpp>
 
 #include <Kokkos_Sort.hpp>
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
 #include <limits>
-#include <new>
+#include <utility>
 
 namespace nexora::sph {
 namespace {
@@ -456,10 +457,7 @@ Result<CellGrid> CellGrid::prepare(const Kokkos::Serial& exec, const ParticleFie
         grid.input_to_sorted_ = inverse;
         grid.query_.owned_slots_ = rows;
         return grid;
-    } catch (const std::bad_alloc&) {
-        return Status{StatusCode::resource_exhausted, "cannot allocate 3D SPH cell grid"};
-    } catch (const std::exception&) {
-        return Status{StatusCode::execution_failure, "cannot build 3D SPH cell grid"};
-    }
+    } NEXORA_SOLVER_CATCH("cannot allocate 3D SPH cell grid",
+                          "cannot build 3D SPH cell grid")
 }
 } // namespace nexora::sph
