@@ -16,7 +16,9 @@ mkdir -p "$logs"
 # Private lists and caches limit the authentication chain to the Ubuntu archive keyring.
 apt_options=(-o "Dir::Etc::sourcelist=$apt_dir/ubuntu.list" -o "Dir::Etc::sourceparts=-"
     -o "Dir::State::lists=$apt_dir/lists" -o "Dir::Cache::archives=$archives"
-    -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= -o Acquire::Languages=none)
+    -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= -o Acquire::Languages=none
+    # Ubuntu's CNF index supplies interactive command suggestions.
+    -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false)
 
 prepare_graphviz() {
     local graphviz_archives="$apt_dir/graphviz-archives" package_status package_version artifact indexed integrity
