@@ -1,6 +1,7 @@
 set(nexora_gtest_version 1.17.0)
 nexora_local_package_paths("googletest-${nexora_gtest_version}" nexora_gtest_local_paths)
 find_package(GTest ${nexora_gtest_version} EXACT CONFIG REQUIRED PATHS ${nexora_gtest_local_paths})
+nexora_map_msvc_relwithdebinfo(GTest::gtest GTest::gtest_main)
 include(GoogleTest)
 
 function(nexora_add_test name source)
@@ -20,6 +21,10 @@ add_subdirectory(kokkos)
 add_subdirectory(core)
 add_subdirectory(data)
 add_subdirectory(simulation)
+nexora_add_test(nexora_solver_error_tests solver/solver_error_tests.cpp nexora_solver_errors)
+# Check the expected output independently so a misconfigured solver flag fails the test.
+target_compile_definitions(nexora_solver_error_tests PRIVATE
+    "NEXORA_TEST_DETAILED_ERRORS=$<CONFIG:Debug,RelWithDebInfo>")
 add_subdirectory(reference)
 add_subdirectory(methods/sph)
 add_subdirectory(package)

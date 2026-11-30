@@ -20,6 +20,7 @@ RETIRED_PUBLIC_HEADERS = {"core/ArrayView.hpp", "core/math/Vec.hpp", "core/math/
 FIXED_CSR_TARGET = "nexora_sph_fixed_csr_fixture"
 FIXED_CSR_LINKS = {FIXED_CSR_TARGET, "nexora_simulation"}
 SPH_LEAF_LINKS = {"nexora_participants_sph", "nexora_simulation"}
+SOLVER_ERRORS_TARGET = "nexora_solver_errors"
 ALLOWED_LINKS = {
     "nexora_build_options": set(),
     "nexora_core": {"nexora_build_options"},
@@ -27,14 +28,16 @@ ALLOWED_LINKS = {
     "nexora_data": {"nexora_data_schema", "Kokkos::kokkos"},
     "nexora_participant_api": {"nexora_data_schema"},
     "nexora_simulation": {"nexora_core", "nexora_participant_api"},
+    SOLVER_ERRORS_TARGET: {"nexora_core"},
     "nexora_methods_reference": {"nexora_data", "Kokkos::kokkos"},
     "nexora_participants_reference": {
-        "nexora_participant_api", "nexora_methods_reference", "nexora_data"},
-    "nexora_methods_sph": {"nexora_core", "Kokkos::kokkos"},
+        "nexora_participant_api", "nexora_methods_reference", "nexora_data", SOLVER_ERRORS_TARGET},
+    "nexora_methods_sph": {"nexora_core", "Kokkos::kokkos", SOLVER_ERRORS_TARGET},
     "nexora_lepton": set(),
     "nexora_prescribed_motion": {"nexora_methods_sph", "nexora_lepton"},
     "nexora_participants_sph": {
-        "nexora_participant_api", "nexora_methods_sph", "nexora_data", "Kokkos::kokkos"},
+        "nexora_participant_api", "nexora_methods_sph", "nexora_data", "Kokkos::kokkos",
+        SOLVER_ERRORS_TARGET},
     FIXED_CSR_TARGET: {"nexora_participant_api", "nexora_data", "Kokkos::kokkos"},
     "nexora_sph_benchmark": FIXED_CSR_LINKS,
     "nexora": {"nexora_core", "nexora_simulation", "nexora_participants_reference",
@@ -42,14 +45,14 @@ ALLOWED_LINKS = {
 }
 TEST_LINKS = set(ALLOWED_LINKS) - {"nexora", "nexora_build_options", "nexora_methods_sph",
                                    "nexora_participants_sph", "nexora_lepton", "nexora_prescribed_motion",
-                                   FIXED_CSR_TARGET, "nexora_sph_benchmark"}
+                                   FIXED_CSR_TARGET, "nexora_sph_benchmark", SOLVER_ERRORS_TARGET}
 REQUIRED_LINKS = {
     "nexora_data_schema": {"nexora_core"},
     "nexora_data": {"nexora_data_schema", "Kokkos::kokkos"},
     "nexora_participant_api": {"nexora_data_schema"},
+    SOLVER_ERRORS_TARGET: ALLOWED_LINKS[SOLVER_ERRORS_TARGET],
     "nexora_methods_reference": {"nexora_data", "Kokkos::kokkos"},
-    "nexora_participants_reference": {
-        "nexora_participant_api", "nexora_methods_reference", "nexora_data"},
+    "nexora_participants_reference": ALLOWED_LINKS["nexora_participants_reference"],
     "nexora_methods_sph": ALLOWED_LINKS["nexora_methods_sph"],
     "nexora_prescribed_motion": ALLOWED_LINKS["nexora_prescribed_motion"],
     "nexora_participants_sph": ALLOWED_LINKS["nexora_participants_sph"],
@@ -66,6 +69,7 @@ SPECIAL_TEST_LINKS = {
     "nexora_core_tests": {GTEST_MAIN, "nexora_core"},
     "nexora_data_tests": {GTEST_MAIN, "nexora_data_schema"},
     "nexora_simulation_tests": {GTEST_MAIN, "nexora_simulation"},
+    "nexora_solver_error_tests": {GTEST_MAIN, SOLVER_ERRORS_TARGET},
     "nexora_data_uninitialized_tests": {GTEST_MAIN, "nexora_data"},
     "nexora_reference_uninitialized_tests": {GTEST_MAIN, "nexora_participants_reference"},
     "nexora_entity_topology_tests": {KOKKOS_TEST_MAIN, "nexora_data"},
@@ -96,6 +100,7 @@ SOURCE_MODULE_INCLUDES = {
     **ALLOWED_INCLUDES,
     "methods": {"core", "data_schema", "data"},
     "participants": {"core", "data_schema", "data", "participant"},
+    "solver": {"core"},
 }
 SCHEMA_HEADERS = {"FieldDescriptor.hpp", "FieldRegistry.hpp", "FieldStamp.hpp"}
 ENTITY_TOPOLOGY_TEST = Path("tests/data/entity_topology_tests.cpp")
@@ -116,6 +121,9 @@ REFERENCE_ASSEMBLY_SOURCES = {REFERENCE_CASE_HEADER, REFERENCE_CASE_HEADER.with_
                               REFERENCE_COMMAND_SOURCE}
 SPH_METHOD_DIR = ("src", "methods", "sph")
 SPH_PARTICIPANT_DIR = ("src", "participants", "sph")
+SOLVER_ERRORS_HEADER = Path("src/solver/SolverErrors.hpp")
+SOLVER_ERRORS_TEST = Path("tests/solver/solver_error_tests.cpp")
+SOLVER_ERRORS_HOST_DIRS = {SPH_METHOD_DIR, SPH_PARTICIPANT_DIR, ("src", "participants", "reference")}
 FIXED_CSR_DIR = Path("validation/sph/fixed_csr")
 FIXED_CSR_PARTICIPANT = FIXED_CSR_DIR / "Participant.hpp"
 SPH_CELL_GRID_TEST = Path("tests/methods/sph/cell_grid_tests.cpp")
@@ -258,7 +266,7 @@ def resolve_project_include(relative: Path, header: str, quoted: bool) -> Path |
         candidates = [spelling]
     else:
         candidates = [ROOT / relative.parent / spelling] if quoted else []
-        if spelling.parts and spelling.parts[0].casefold() in {"methods", "participants"}:
+        if spelling.parts and spelling.parts[0].casefold() in {"methods", "participants", "solver"}:
             candidates.append(ROOT / "src" / spelling)
     for candidate in candidates:
         if candidate.is_file():
@@ -282,6 +290,11 @@ def check_internal_include(relative: Path, scope: str, header: str,
         return []
     location = relative.parts
     target_name = "/".join(parts)
+    header_name = parts[-1].casefold()
+    if header_name == SOLVER_ERRORS_HEADER.name.casefold() and not (
+            relative == SOLVER_ERRORS_TEST
+            or (relative.suffix == ".cpp" and location[:3] in SOLVER_ERRORS_HOST_DIRS)):
+        return [f"{relative}: {header} is private to solver host implementations and its unit test"]
     if ("lepton" in (part.lower() for part in parts) or parts[-1].lower() == "lepton.h") and (
             relative != PRESCRIBED_MOTION_HEADER.with_suffix(".cpp")):
         return [f"{relative}: {header} belongs in the prescribed-motion implementation"]
@@ -424,7 +437,8 @@ def check_source_includes(relative: Path, scope: str, module: str, allowed: set[
         errors.extend(check_kokkos_header(relative, scope, module, header))
         errors.extend(check_internal_include(relative, scope, header, target))
         implementation_header = (target is not None and target.suffix in HEADER_SUFFIXES
-                                 and target.parts[:2] in {("src", "methods"), ("src", "participants")})
+                                 and target.parts[:2] in {("src", "methods"), ("src", "participants"),
+                                                         ("src", "solver")})
         errors.extend(check_public_include(relative, scope, allowed, header, implementation_header))
         header_name = header.replace("\\", "/").split("/")[-1]
         if (scope, module) != ("apps", "nexora") and PLATFORM_HEADER.fullmatch(header_name):
@@ -463,11 +477,10 @@ def policy_self_test() -> list[str]:
         ("nexora_data", ["nexora_data_schema", "Kokkos::kokkos"]),
         ("nexora_data_schema", ["nexora_core"]),
         ("nexora_participant_api", ["nexora_data_schema"]),
-        ("nexora_participants_reference",
-         ["nexora_participant_api", "nexora_methods_reference", "nexora_data"]),
-        ("nexora_methods_sph", ["nexora_core", "Kokkos::kokkos"]),
-        ("nexora_participants_sph",
-         ["nexora_participant_api", "nexora_methods_sph", "nexora_data", "Kokkos::kokkos"]),
+        (SOLVER_ERRORS_TARGET, ["nexora_core"]),
+        ("nexora_participants_reference", ALLOWED_LINKS["nexora_participants_reference"]),
+        ("nexora_methods_sph", ALLOWED_LINKS["nexora_methods_sph"]),
+        ("nexora_participants_sph", ALLOWED_LINKS["nexora_participants_sph"]),
         (FIXED_CSR_TARGET, ALLOWED_LINKS[FIXED_CSR_TARGET]),
         ("nexora_sph_benchmark", FIXED_CSR_LINKS),
         ("nexora", ["nexora_core", "nexora_simulation", "nexora_participants_reference", "Kokkos::kokkos"]),
@@ -508,7 +521,7 @@ def policy_self_test() -> list[str]:
     if not check_link_policy("nexora_methods_reference", ["nexora_data", "Kokkos::kokkos", "nexora_participant_api"]):
         failures.append("checker self-test failed to reject an upward method dependency")
     if not check_link_policy("nexora_participants_reference", [
-            "nexora_participant_api", "nexora_methods_reference", "nexora_data", "Kokkos::kokkos"]):
+            *ALLOWED_LINKS["nexora_participants_reference"], "Kokkos::kokkos"]):
         failures.append("checker self-test failed to reject a direct participant Kokkos dependency")
     for target, deps in SPECIAL_TEST_LINKS.items():
         for forbidden in (set(ALLOWED_LINKS) | {"GTest::gtest", GTEST_MAIN, KOKKOS_TEST_MAIN}) - deps:
@@ -714,6 +727,15 @@ def policy_self_test() -> list[str]:
     for path in (PRESCRIBED_MOTION_HEADER, sph_method, sph_participant, SPH_VERLET_TEST, package_consumer):
         if not check_internal_include(path, path.parts[0], "lepton/Parser.h"):
             failures.append(f"checker self-test failed to keep Lepton out of {path}")
+    solver_header = SOLVER_ERRORS_HEADER.relative_to("src").as_posix()
+    for path in (SOLVER_ERRORS_TEST, Path(*SPH_PARTICIPANT_DIR) / "WcsphStep3D.cpp",
+                 Path("src/participants/reference/Participant.cpp"), pressure):
+        if check_internal_include(path, path.parts[0], solver_header):
+            failures.append(f"checker self-test failed to allow solver errors in {path}")
+    for path in (sph_method, sph_participant, REFERENCE_COMMAND_SOURCE, package_consumer,
+                 Path("include/nexora/core/Status.hpp"), pressure.with_suffix(".cu")):
+        if not check_internal_include(path, path.parts[0], solver_header):
+            failures.append(f"checker self-test failed to keep solver errors out of {path}")
     for path in (SPH_CELL_GRID_TEST, SPH_PRESSURE_TEST, SPH_GRID_ORACLE, SPH_ADAMI_TEST,
                  REFERENCE_COMMAND_SOURCE, package_consumer, *FIXED_CSR_CONSUMERS.values(),
                  Path("include/nexora/core/Types.hpp")):
@@ -756,7 +778,7 @@ def check_graph(path: Path) -> list[str]:
             continue
         name = target["name"]
         source_dir = target.get("source_dir", "")
-        is_test = isinstance(source_dir, str) and source_dir.startswith("tests/")
+        is_test = isinstance(source_dir, str) and (source_dir == "tests" or source_dir.startswith("tests/"))
         if name not in ALLOWED_LINKS and not is_test:
             errors.append(f"unclassified in-tree target '{name}'")
             continue
@@ -772,6 +794,11 @@ def check_graph(path: Path) -> list[str]:
             errors.append(f"{name}: links must be an array of strings")
             continue
         errors.extend(check_link_policy(name, links))
+        usage_links = target.get("usage_links")
+        if not isinstance(usage_links, list) or any(not isinstance(link, str) for link in usage_links):
+            errors.append(f"{name}: usage_links must be an array of strings")
+        elif SOLVER_ERRORS_TARGET in usage_links:
+            errors.append(f"{name}: {SOLVER_ERRORS_TARGET} must be a private dependency")
 
     required_targets = set(ALLOWED_LINKS)
     if graph["testing_enabled"]:

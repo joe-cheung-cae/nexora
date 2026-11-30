@@ -20,7 +20,7 @@ file(RENAME "${scratch}/installed" "${scratch}/relocated")
 file(GLOB_RECURSE private_headers "${scratch}/relocated/*.hpp")
 string(CONCAT private_header_pattern
     "/(FieldIssuer|ExternalField|TransportBuilder|TransportReceiver|"
-    "EntityCapacity|EntityOrder|Permutation|CsrAdjacency|StructureState|ResourceBudget|"
+    "EntityCapacity|EntityOrder|Permutation|CsrAdjacency|StructureState|ResourceBudget|SolverErrors|"
     "fixed_csr/.*|sph_fixture|Density|Density3D|Participant|Participant3D|Geometry3D|ParticleFields3D|NeighborView3D|CellGrid|Pressure3D|Verlet3D|cell_grid_oracle|wcsph_oracle|"
     "AdamiWallPressure3D|TaitEos|SphBoundary|WcsphParticipant3D|WcsphStep3D|Continuity3D|PrescribedMovingWall3D|PrescribedMotion|"
     "(methods|participants)/(reference|sph)/.*)[.]hpp$")
@@ -28,12 +28,20 @@ list(FILTER private_headers INCLUDE REGEX "${private_header_pattern}")
 if(private_headers)
     message(FATAL_ERROR "Private implementation headers leaked into the installation: ${private_headers}")
 endif()
-file(GLOB_RECURSE sph_artifacts "${scratch}/relocated/*")
-list(FILTER sph_artifacts INCLUDE REGEX
-    "/(lib)?nexora_(methods_sph|participants_sph|sph_fixed_csr_(fixture|tests)|sph_tests|sph_benchmark|sph_tank_trajectory|lepton|prescribed_motion)([.][^/]*)?$|/(Lepton|lepton/.*)[.]h$")
-if(sph_artifacts)
-    message(FATAL_ERROR "Internal SPH artifacts leaked into the installation: ${sph_artifacts}")
+file(GLOB_RECURSE private_artifacts "${scratch}/relocated/*")
+list(FILTER private_artifacts INCLUDE REGEX
+    "/(lib)?nexora_(methods_sph|participants_sph|sph_fixed_csr_(fixture|tests)|sph_tests|sph_benchmark|sph_tank_trajectory|lepton|prescribed_motion|solver_errors|solver_error_tests)([.][^/]*)?$|/(Lepton|lepton/.*)[.]h$")
+if(private_artifacts)
+    message(FATAL_ERROR "Internal build artifacts leaked into the installation: ${private_artifacts}")
 endif()
+file(GLOB_RECURSE installed_cmake_files "${scratch}/relocated/${package_dir}/*.cmake")
+foreach(package_file IN LISTS installed_cmake_files)
+    file(READ "${package_file}" package_content)
+    string(TOLOWER "${package_content}" package_content)
+    if(package_content MATCHES "solver_errors|solvererrors|nexora_solver_diagnostics")
+        message(FATAL_ERROR "Private solver error target or compile settings leaked into ${package_file}")
+    endif()
+endforeach()
 file(GLOB_RECURSE retired_headers "${scratch}/relocated/*.hpp")
 list(FILTER retired_headers INCLUDE REGEX
     "/nexora/(exec/.*|core/ArrayView|core/math/(Vec|Tensor)|data/FieldView)[.]hpp$")
@@ -55,11 +63,12 @@ if(generator_toolset)
     list(APPEND generator_args -T "${generator_toolset}")
 endif()
 
+# Limit fresh multi-config consumers to the configuration installed for this CTest run.
+set(ENV{CMAKE_CONFIGURATION_TYPES} "${config}")
 set(configure_args ${generator_args}
     "-DCMAKE_MAKE_PROGRAM=${make_program}"
     "-DCMAKE_CXX_COMPILER=${cxx_compiler}"
-    "-DCMAKE_CXX_FLAGS=${cxx_flags}"
-    "-DCMAKE_BUILD_TYPE=${config}")
+    "-DCMAKE_CXX_FLAGS=${cxx_flags}")
 if(APPLE)
     string(REPLACE ";" "\\;" osx_architectures "${osx_architectures}")
     list(APPEND configure_args
@@ -72,12 +81,39 @@ set(nexora_arg "-DNexora_DIR=${scratch}/relocated/${package_dir}")
 set(source_arg "-DCMAKE_C_COMPILER=${c_compiler}")
 set(precision_expectation_arg "-DNEXORA_TEST_EXPECT_DOUBLE_PRECISION=${expected_double_precision}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${consumer_copy}" -B "${scratch}/consumer"
-    ${configure_args} "${nexora_arg}" "-DKokkos_DIR=${kokkos_dir}"
+    ${configure_args} "-DCMAKE_BUILD_TYPE=${config}" "${nexora_arg}" "-DKokkos_DIR=${kokkos_dir}"
     -DCMAKE_DISABLE_FIND_PACKAGE_GTest=TRUE "${precision_expectation_arg}" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${CMAKE_COMMAND}" --build "${scratch}/consumer" ${config_args}
     COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${scratch}/consumer"
     -C "${config}" --verbose COMMAND_ERROR_IS_FATAL ANY)
+
+# Exercise the RelWithDebInfo import mapping even when CTest runs another configuration.
+foreach(mapping IN ITEMS default variable noconfig)
+    set(mapping_args)
+    set(mapping_config RELEASE)
+    set(expected_location release)
+    if(mapping STREQUAL "variable")
+        list(APPEND mapping_args -Dexplicit_variable_mapping=ON)
+        set(expected_location debug)
+    elseif(mapping STREQUAL "noconfig")
+        set(mapping_config NOCONFIG)
+        set(expected_location noconfig)
+    endif()
+    set(mapping_build "${scratch}/kokkos-mapping-${mapping}")
+    file(REMOVE_RECURSE "${mapping_build}")
+    execute_process(COMMAND "${CMAKE_COMMAND}"
+        -S "${project_source}/tests/package/kokkos_mapping" -B "${mapping_build}"
+        ${configure_args} "${nexora_arg}" "-DKokkos_DIR=${kokkos_dir}"
+        -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CONFIGURATION_TYPES=RelWithDebInfo
+        "-Dmapping_config=${mapping_config}" "-Dexpected_location=${expected_location}"
+        ${mapping_args} COMMAND_ERROR_IS_FATAL ANY)
+    file(READ "${mapping_build}/selected-RelWithDebInfo.txt" selected_location)
+    file(READ "${mapping_build}/expected.txt" expected_selection)
+    if(NOT selected_location STREQUAL expected_selection)
+        message(FATAL_ERROR "Package ${mapping} mapping selected '${selected_location}', expected '${expected_selection}'")
+    endif()
+endforeach()
 
 # Exercise the relocated executable using only artifacts staged under scratch.
 set(cli_oracle_copy "${scratch}/cli oracle${cli_executable_suffix}")
@@ -101,7 +137,7 @@ execute_process(COMMAND "${CMAKE_COMMAND}"
 
 function(expect_configure_rejection case source expected_diagnostic)
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${scratch}/negative/${case}"
-        ${configure_args} ${ARGN}
+        ${configure_args} "-DCMAKE_BUILD_TYPE=${config}" ${ARGN}
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
     string(FIND "${output}\n${error}" "${expected_diagnostic}" diagnostic_position)
     if(result STREQUAL "0" OR diagnostic_position EQUAL -1)

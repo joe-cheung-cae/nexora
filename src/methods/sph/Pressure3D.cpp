@@ -1,6 +1,7 @@
 #include "Pressure3D.hpp"
 
 #include "AdamiWallPressure3D.hpp"
+#include <solver/SolverErrors.hpp>
 
 #include <array>
 #include <functional>
@@ -215,11 +216,8 @@ Status evaluate(const Kokkos::Serial& exec, const NeighborView3D& grid, const Ta
             return {StatusCode::numerical_failure,
                     "WCSPH pressure acceleration exceeds real range"};
         return {};
-    } catch (const std::bad_alloc&) {
-        return {StatusCode::resource_exhausted, "cannot allocate WCSPH pressure scratch"};
-    } catch (const std::exception&) {
-        return {StatusCode::execution_failure, "cannot evaluate WCSPH pressure acceleration"};
-    }
+    } NEXORA_SOLVER_CATCH("cannot allocate WCSPH pressure scratch",
+                          "cannot evaluate WCSPH pressure acceleration")
 }
 } // namespace
 

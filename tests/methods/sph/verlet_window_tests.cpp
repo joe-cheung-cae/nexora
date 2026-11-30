@@ -3191,42 +3191,50 @@ TEST(SphVerlet, MovingWallPeriodicPhaseNormalizesOrdinaryTimes) {
 TEST(SphVerlet, MovingWallPeriodicFoldAndThrowingCallbackPreserveLastStep) {
     constexpr double period = 1.;
     const Fields fluid({}), particles({{{.25, 0, 0}, 1, 70, 1}});
-    std::vector<double> phases;
-    sph::WcsphParticipant3D* active{};
-    auto trajectory = stationary_motion(1.);
-    trajectory.initial_phase = -.25;
-    trajectory.period = period;
-    trajectory.motion = [&](WallTime time, double phase) -> Result<WallMotion> {
-        phases.push_back(phase);
-        if (time.elapsed == 1.) {
-            EXPECT_EQ(active->step({.5, 1., .5}).code(), StatusCode::invalid_state);
-            EXPECT_EQ(active->finalize().code(), StatusCode::invalid_state);
-            throw 1;
-        }
-        WallMotion sample;
-        sample.translation[0] = time.elapsed;
-        sample.velocity[0] = 1;
-        return sample;
-    };
-    sph::WcsphParticipant3D participant(fluid.get(), 1, {{1, .25, 1}, .5}, {}, {},
-                                       WallGroups{{1, wall_fields(particles), trajectory}});
-    active = &participant;
-    Simulation simulation(participant);
-    ASSERT_TRUE(simulation.initialize().ok());
-    ASSERT_EQ(phases.size(), 1u);
-    EXPECT_GE(phases.front(), 0.);
-    EXPECT_EQ(phases.front(), .75);
-    EXPECT_EQ(simulation.run(.5, 3).code(), StatusCode::execution_failure);
-    EXPECT_EQ(simulation.time().accepted_steps, 1u);
-    EXPECT_EQ(simulation.time().accepted_time, .5);
-    const auto published = checked(participant.read_committed_wall(70));
-    EXPECT_EQ(published.phase, .25);
-    EXPECT_EQ(published.position[0], .75);
-    EXPECT_EQ(published.stamp.accepted_version.value(), 1u);
-    ASSERT_EQ(phases.size(), 3u);
-    EXPECT_EQ(phases.back(), .75);
-    EXPECT_TRUE(simulation.finalize().ok());
-    EXPECT_EQ(participant.resource_usage().controlled_bytes, 0u);
+    for (const bool allocation_failure : {false, true}) {
+        std::vector<double> phases;
+        sph::WcsphParticipant3D* active{};
+        auto trajectory = stationary_motion(1.);
+        trajectory.initial_phase = -.25;
+        trajectory.period = period;
+        trajectory.motion = [&](WallTime time, double phase) -> Result<WallMotion> {
+            phases.push_back(phase);
+            if (time.elapsed == 1.) {
+                EXPECT_EQ(active->step({.5, 1., .5}).code(), StatusCode::invalid_state);
+                EXPECT_EQ(active->finalize().code(), StatusCode::invalid_state);
+                if (allocation_failure)
+                    throw CallbackAllocationFailure("cannot allocate wall sample");
+                throw 1;
+            }
+            WallMotion sample;
+            sample.translation[0] = time.elapsed;
+            sample.velocity[0] = 1;
+            return sample;
+        };
+        sph::WcsphParticipant3D participant(fluid.get(), 1, {{1, .25, 1}, .5}, {}, {},
+                                           WallGroups{{1, wall_fields(particles), trajectory}});
+        active = &participant;
+        Simulation simulation(participant);
+        ASSERT_TRUE(simulation.initialize().ok());
+        ASSERT_EQ(phases.size(), 1u);
+        EXPECT_GE(phases.front(), 0.);
+        EXPECT_EQ(phases.front(), .75);
+        const auto status = simulation.run(.5, 3);
+        EXPECT_EQ(status.code(), allocation_failure ? StatusCode::resource_exhausted
+                                                    : StatusCode::execution_failure);
+        EXPECT_EQ(status.message(), allocation_failure ? "WCSPH trajectory callback allocation failed"
+                                                      : "WCSPH trajectory callback failed");
+        EXPECT_EQ(simulation.time().accepted_steps, 1u);
+        EXPECT_EQ(simulation.time().accepted_time, .5);
+        const auto published = checked(participant.read_committed_wall(70));
+        EXPECT_EQ(published.phase, .25);
+        EXPECT_EQ(published.position[0], .75);
+        EXPECT_EQ(published.stamp.accepted_version.value(), 1u);
+        ASSERT_EQ(phases.size(), 3u);
+        EXPECT_EQ(phases.back(), .75);
+        EXPECT_TRUE(simulation.finalize().ok());
+        EXPECT_EQ(participant.resource_usage().controlled_bytes, 0u);
+    }
 }
 
 TEST(SphVerlet, MovingWallRejectsReentrantSimulationMutation) {

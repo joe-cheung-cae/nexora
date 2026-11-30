@@ -14,6 +14,7 @@ include(CMakePackageConfigHelpers)
 option(NEXORA_ENABLE_MPI "Build the MPI C API smoke probe" OFF)
 option(NEXORA_BUILD_DOCS "Enable the public and internal documentation targets" OFF)
 option(NEXORA_ENABLE_DOUBLE_PRECISION "Use double instead of float for nexora::real" OFF)
+# Config.hpp and the installed package use the same 0 or 1 to identify the scalar type.
 set(NEXORA_REAL_IS_DOUBLE 0)
 if(NEXORA_ENABLE_DOUBLE_PRECISION)
     set(NEXORA_REAL_IS_DOUBLE 1)
@@ -26,8 +27,9 @@ if(DEFINED CMAKE_CUDA_ARCHITECTURES)
     message(FATAL_ERROR "This CPU slice does not accept CMAKE_CUDA_ARCHITECTURES; GPU profiles require separate implementation and validation.")
 endif()
 
-# Search the checkout's pre-provisioned cache after CMake's standard package paths.
+# NexoraConfig.cmake.in uses this same version when consumers find Kokkos.
 set(nexora_kokkos_version 5.2.2)
+# Native single-config builds can fall back to the checkout's pre-provisioned packages.
 function(nexora_local_package_paths package output)
     set(paths)
     get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -37,8 +39,7 @@ function(nexora_local_package_paths package output)
         if(config)
             list(APPEND paths "${cache}/install-${config}")
         endif()
-        # MSVC requires a configuration-matched runtime library.
-        if(NOT MSVC AND NOT config STREQUAL "release")
+        if((NOT MSVC OR config STREQUAL "relwithdebinfo") AND NOT config STREQUAL "release")
             list(APPEND paths "${cache}/install-release")
         endif()
     endif()
@@ -63,11 +64,18 @@ configure_file(cmake/Version.hpp.in "${NEXORA_GENERATED_INCLUDE_DIR}/nexora/core
 add_library(nexora_build_options INTERFACE)
 add_library(nexora::build_options ALIAS nexora_build_options)
 set_target_properties(nexora_build_options PROPERTIES EXPORT_NAME build_options)
+# Consumers inherit the C++20 requirement by linking nexora::core.
 target_compile_features(nexora_build_options INTERFACE cxx_std_20)
 
 add_subdirectory(src/core)
 add_subdirectory(src/data)
 add_subdirectory(src/simulation)
+# Keep configuration-specific solver diagnostics private to the build tree.
+add_library(nexora_solver_errors INTERFACE)
+target_link_libraries(nexora_solver_errors INTERFACE nexora::core)
+target_include_directories(nexora_solver_errors INTERFACE "${PROJECT_SOURCE_DIR}/src")
+target_compile_definitions(nexora_solver_errors INTERFACE
+    "NEXORA_SOLVER_DIAGNOSTICS=$<CONFIG:Debug,RelWithDebInfo>")
 add_subdirectory(src/methods/reference)
 add_subdirectory(src/methods/sph)
 add_subdirectory(src/participants/reference)
@@ -102,7 +110,8 @@ install(TARGETS
     nexora_simulation
     EXPORT NexoraTargets
 )
-install(TARGETS nexora RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+# The CLI uses CMAKE_INSTALL_BINDIR and is installed separately from the library export set.
+install(TARGETS nexora)
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(DIRECTORY include/nexora DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(DIRECTORY "${NEXORA_GENERATED_INCLUDE_DIR}/nexora" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

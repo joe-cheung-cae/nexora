@@ -10,7 +10,7 @@ The [architecture overview](docs/architecture/overview.md) is the authoritative 
 
 Test builds require a locally provisioned **GoogleTest 1.17.0**. The Serial validator supplies it alongside Kokkos from checksum-verified archives. For a native single-config build, the same checkout search convention described below applies to `.cache/dependencies/googletest-1.17.0/install-<lowercase-build-type>`. To use your own installation, pass its `lib/cmake/GTest` directory as `GTest_DIR`. Use `-DBUILD_TESTING=OFF` to build the libraries and CLI with Kokkos alone. [Offline provisioning commands](docs/architecture/serial-ci-validation.md#重跑) · [GoogleTest development plan](docs/architecture/googletest-development-plan.md)
 
-For a native single-config build, CMake also searches a provisioned `.cache/dependencies/kokkos-5.2.2/install-<lowercase-build-type>` prefix in the checkout. Non-MSVC builds also search `install-release`. The normal CMake package paths take precedence. To select another verified installation, set `Kokkos_DIR` to its `lib/cmake/Kokkos` directory. CMake caches the resolved package. When switching between Debug and Release on MSVC, use separate build directories or `--fresh` so CMake searches for the matching installation. Use `--fresh` when reusing a build directory created by the old bootstrap, so the removed GPU option is not retained in its cache.
+For a native single-config build, CMake also searches a provisioned `.cache/dependencies/kokkos-5.2.2/install-<lowercase-build-type>` prefix in the checkout. Non-MSVC builds and MSVC `RelWithDebInfo` builds also search `install-release`. The normal CMake package paths take precedence. To select another verified installation, set `Kokkos_DIR` to its `lib/cmake/Kokkos` directory. CMake caches the resolved package. On MSVC, use separate build directories or `--fresh` when switching configurations. Use Debug dependencies with the default Debug runtime and Release dependencies with the default `RelWithDebInfo` runtime. Use `--fresh` when reusing a build directory created by the old bootstrap, so the removed GPU option is not retained in its cache.
 
 ```sh
 cmake --fresh --preset cpu-debug -DKokkos_DIR="<kokkos-debug-prefix>/lib/cmake/Kokkos" \
@@ -21,9 +21,15 @@ cmake --fresh --preset cpu-release -DKokkos_DIR="<kokkos-release-prefix>/lib/cma
   -DGTest_DIR="<gtest-release-prefix>/lib/cmake/GTest"
 cmake --build --preset cpu-release
 ctest --preset cpu-release
+cmake --fresh --preset cpu-relwithdebinfo -DKokkos_DIR="<kokkos-release-prefix>/lib/cmake/Kokkos" \
+  -DGTest_DIR="<gtest-release-prefix>/lib/cmake/GTest"
+cmake --build --preset cpu-relwithdebinfo
+ctest --preset cpu-relwithdebinfo
 ```
 
 CTest discovers each GoogleTest case under `<target>.<suite>.<case>`. Run `ctest --preset cpu-debug -N -L gtest` to list the C++ cases or `ctest --preset cpu-debug -R '^nexora_reference_tests\.Reference\.EulerConvergence$'` to execute one. Running the full preset also exercises the CLI and relocated installation.
+
+Host solver boundaries use native C++ `try/catch`. Their private `NEXORA_SOLVER_DIAGNOSTICS` setting enables detailed diagnostics in Debug and RelWithDebInfo and disables them in other configurations. The installed package does not expose this setting.
 
 The default `nexora::real` type is `float`; configure with `-DNEXORA_ENABLE_DOUBLE_PRECISION=ON` for `double`. Use a separate clean build and install prefix for each precision and rebuild downstream consumers. The installed generated configuration fixes the type and rejects conflicting consumer requests or conflicting compiler-macro overrides. Existing reference numerical fields, parameters, operators and transport use `real`; time contracts remain `double`. Field metadata defaults to `real_scalar_type` and must match actual storage. Both precisions require numerical validation, including the independent Decimal oracle described in [real numerical validation](docs/architecture/real-numerics-validation.md).
 

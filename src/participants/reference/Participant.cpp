@@ -1,11 +1,10 @@
 #include <participants/reference/Participant.hpp>
+#include <solver/SolverErrors.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <exception>
 #include <limits>
-#include <new>
 #include <type_traits>
 #include <utility>
 
@@ -13,17 +12,15 @@ namespace nexora::reference {
 namespace {
 // The selected Serial execution is synchronous. Host exceptions are reported;
 // fatal Kokkos/runtime aborts are not recoverable through Status.
-template <class Function> auto guarded(Function&& f) -> std::invoke_result_t<Function> {
+template <class Function> Status guarded(Function&& f) {
     try {
         return f();
-    } catch (const std::bad_alloc&) {
-        return Status{StatusCode::resource_exhausted, "reference allocation failed"};
-    } catch (const std::exception& e) {
-        return Status{StatusCode::execution_failure, e.what()};
-    } catch (...) {
+    } NEXORA_SOLVER_CATCH("reference allocation failed", nullptr)
+    catch (...) {
         return Status{StatusCode::execution_failure, "reference operation failed"};
     }
 }
+
 template <class View>
 auto request_read(const detail::FieldIssuer& issuer, const View& view, FieldDescriptor descriptor) {
     const std::array axes{detail::FieldAxis{view.extent(0)}};
@@ -267,6 +264,7 @@ Status Participant::finalize() {
         return status;
     });
 }
+
 Result<Snapshot> Participant::snapshot() const {
     try {
         if (!accepted_access_)
@@ -290,11 +288,8 @@ Result<Snapshot> Participant::snapshot() const {
             Snapshot::Grants{ids_budget_, accepted_budget_, std::move(reservation).value(),
                              std::move(x), std::move(q), std::move(history)});
         return out;
-    } catch (const std::bad_alloc&) {
-        return Status{StatusCode::resource_exhausted, "reference snapshot allocation failed"};
-    } catch (const std::exception& e) {
-        return Status{StatusCode::execution_failure, e.what()};
-    } catch (...) {
+    } NEXORA_SOLVER_CATCH("reference snapshot allocation failed", nullptr)
+    catch (...) {
         return Status{StatusCode::execution_failure, "reference snapshot failed"};
     }
 }

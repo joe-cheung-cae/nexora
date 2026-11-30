@@ -8,11 +8,16 @@
 #include <map>
 #include <methods/sph/neighbors/CellGrid.hpp>
 #include <methods/sph/Density3D.hpp>
+#include <new>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 namespace sph_test {
 using namespace nexora;
+// A bad_alloc handler must match even with two std::exception base subobjects.
+struct CallbackAllocationFailure : std::bad_alloc, std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 using Position = Kokkos::View<real* [3], Kokkos::LayoutLeft, Kokkos::HostSpace>;
 template <class T> using Array = Kokkos::View<T*, Kokkos::HostSpace>;
 struct Particle {
