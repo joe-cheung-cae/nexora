@@ -35,7 +35,8 @@ void* allocate_test_storage(std::size_t bytes) {
     // of this size remain covered by the Release run without debug iterators.
     inject = inject && bytes != sizeof(std::_Container_proxy);
 #endif
-    if (inject && !*host_fault.committed_grid && ++host_fault.calls == host_fault.fail_at) {
+    if (inject && (!host_fault.committed_grid || !*host_fault.committed_grid) &&
+        ++host_fault.calls == host_fault.fail_at) {
         host_fault.active = false;
         host_fault.threw = true;
         throw std::bad_alloc{};
@@ -2394,6 +2395,38 @@ TEST(SphLeptonWall, RejectsInvalidExpressionAndUnknownVariable) {
         ASSERT_FALSE(result.ok());
         EXPECT_EQ(result.status().code(), StatusCode::invalid_argument);
     }
+}
+
+TEST(SphLeptonWallDeathTest, FirstFunctionLookupRecoversFromAllocationFailure) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    const auto exercise = [] {
+        app::MotionConfig config;
+        config.expressions[0] = "sin(t))";
+        // The extra parenthesis stops creation after parsing, before derivative construction.
+        std::size_t fail_at = 1;
+        for (;; ++fail_at) {
+            host_fault = {.fail_at = fail_at, .active = true};
+            try {
+                const auto result = app::PrescribedMotion::create(config);
+                host_fault.active = false;
+                ASSERT_FALSE(result.ok());
+                if (!host_fault.threw)
+                    break;
+                ASSERT_EQ(result.status().code(), StatusCode::resource_exhausted) << result.status().message();
+            } catch (const std::bad_alloc&) {
+                // Reporting the parser's syntax error can also allocate.
+                host_fault.active = false;
+                ASSERT_TRUE(host_fault.threw);
+            }
+        }
+        ASSERT_GT(fail_at, 1u);
+        config.expressions[0] = "sin(t)";
+        const auto retry = app::PrescribedMotion::create(config);
+        if (!retry.ok())
+            throw std::runtime_error(retry.status().message());
+        std::_Exit(EXIT_SUCCESS);
+    };
+    EXPECT_EXIT(exercise(), ::testing::ExitedWithCode(EXIT_SUCCESS), "");
 }
 
 TEST(SphLeptonWall, SamplesAngularDerivativesAtPhysicalTime) {

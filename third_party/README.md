@@ -131,5 +131,5 @@ binary, JIT/asmjit, vector evaluator, thread runtime or OpenMM engine is vendore
 The internal `nexora_lepton` STATIC target uses C++20 and upstream Windows
 static-library macros, with no install/export or configure/build download.
 See [the subset record](lepton/README.md) for exact copied paths and original
-digests, the complete scalar-only/numeric-token patch, source retrieval and
+digests, the complete local patch, source retrieval and
 verification steps, API scope and build evidence.
