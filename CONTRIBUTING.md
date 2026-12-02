@@ -6,6 +6,22 @@ Search [existing issues](https://github.com/joe-cheung-cae/nexora/issues) before
 
 The [architecture overview](docs/architecture/overview.md) is the authoritative entry point. The Serial CPU foundation, minimal reference state lifecycle, and managed Serial field binding and leases are implemented. See the [Phase 1 review](docs/architecture/phase-1-design-review.md) for the remaining tasks. C++20, CMake 3.25.2+, Ninja and a locally provisioned exact Kokkos 5.2.2 Serial-only package are required. See [build and validation](docs/architecture/build-and-validation.md) for acquisition and package requirements, and the [CPU foundation](docs/architecture/kokkos-cpu-slice-validation.md) and [reference lifecycle](docs/architecture/reference-lifecycle-validation.md) records for actual results.
 
+## C++ formatting
+
+Use clang-format 18.1.8 on your `PATH`, for example by running `pipx install clang-format==18.1.8`. The check covers Git-tracked C++ and CUDA sources and headers, excluding vendored code under `third_party/` and CMake header templates (`.hpp.in`). The root `.clang-format` defines the Google-based style with four-space indentation and a 100-column limit.
+
+```sh
+bash tools/clang_format.sh        # Check formatting without editing files
+bash tools/clang_format.sh --fix  # Apply formatting in place
+```
+
+After cloning, run `./tools/install_hooks.sh` to set the clone's Git hooks directory to `.githooks`.
+The hook checks the staged contents of changed C++ and CUDA files using the staged
+format configuration. If a file fails, format it and stage the intended changes again.
+
+Run `git blame --ignore-revs-file .git-blame-ignore-revs -- <file>` to trace lines across
+the repository-wide reformat.
+
 ## Current CPU checks
 
 Test builds require a locally provisioned **GoogleTest 1.17.0**. The Serial validator supplies it alongside Kokkos from checksum-verified archives. For a native single-config build, the same checkout search convention described below applies to `.cache/dependencies/googletest-1.17.0/install-<lowercase-build-type>`. To use your own installation, pass its `lib/cmake/GTest` directory as `GTest_DIR`. Use `-DBUILD_TESTING=OFF` to build the libraries and CLI with Kokkos alone. [Offline provisioning commands](docs/architecture/serial-ci-validation.md#重跑) · [GoogleTest development plan](docs/architecture/googletest-development-plan.md)
