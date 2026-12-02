@@ -106,10 +106,11 @@ class WcsphStep3D {
     struct MovingWallParticle {
         std::size_t phase_index;
         const std::array<real, 3>& reference_position;
+        const SphBoundary::PrescribedMovingWall3D& boundary;
     };
     std::optional<MovingWallParticle> moving_wall_particle(std::uint64_t particle_id) const;
     void write_wall_positions(const ParticleFields3D&, const WallMotions&, const Velocity3D& output) const;
-    SphBoundary::WallTrajectoryTime3D committed_wall_time(std::uint64_t particle_id, const WallPhases3D&) const;
+    double committed_wall_phase(std::uint64_t particle_id, const WallPhases3D&) const;
 
     std::unique_ptr<CellGrid> committed_grid_;
 

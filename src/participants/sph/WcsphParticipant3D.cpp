@@ -322,9 +322,8 @@ Result<WallValue3D> WcsphParticipant3D::read_committed_wall(std::uint64_t id) co
     const auto& fields = state.geometry.fields();
     for (std::size_t slot = 0; slot < fields.ids.extent(0); ++slot) {
         if (fields.ghost(slot) && fields.ids(slot) == id) {
-            const auto time = step_->committed_wall_time(id, state.wall_phases);
             return WallValue3D{id, fields.mass(slot), vector_at(fields.position, slot), state.stamp,
-                               time.initial_phase + time.elapsed};
+                               step_->committed_wall_phase(id, state.wall_phases)};
         }
     }
     return Status{StatusCode::invalid_argument, "3D SPH wall ID is unknown"};
