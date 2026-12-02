@@ -1,35 +1,43 @@
+#include <array>
+#include <limits>
 #include <nexora/core/CheckedCast.hpp>
 #include <nexora/core/Types.hpp>
 #include <nexora/core/Version.hpp>
 #include <nexora/participant/TimeConstraint.hpp>
 #include <nexora/simulation/Simulation.hpp>
-
-#include <array>
-#include <limits>
 #include <string_view>
 #include <type_traits>
 
 static_assert(std::string_view{nexora::version} == "0.2.0");
-static_assert(std::is_same_v<nexora::real,
-    std::conditional_t<NEXORA_TEST_EXPECT_DOUBLE_PRECISION, double, float>>);
+static_assert(
+    std::is_same_v<nexora::real,
+                   std::conditional_t<NEXORA_TEST_EXPECT_DOUBLE_PRECISION, double, float>>);
 
 bool check_installed_time_interval();
 
 namespace {
 
 class Counter final : public nexora::ParticipantIF {
-  public:
-    nexora::ParticipantId id() const noexcept override { return nexora::ParticipantId{1}; }
-    std::vector<nexora::PortDescriptor> ports() const override { return {}; }
-    nexora::TimeConstraint time_constraint() const override { return {0.5, 0.25, 0.25}; }
+   public:
+    nexora::ParticipantId id() const noexcept override {
+        return nexora::ParticipantId{1};
+    }
+    std::vector<nexora::PortDescriptor> ports() const override {
+        return {};
+    }
+    nexora::TimeConstraint time_constraint() const override {
+        return {0.5, 0.25, 0.25};
+    }
     nexora::Status initialize(double time) override {
         total = time;
         return {};
     }
-    nexora::Status finalize() override { return {}; }
+    nexora::Status finalize() override {
+        return {};
+    }
     double total{};
 
-  private:
+   private:
     nexora::Status do_step(const nexora::TimeInterval& interval) override {
         total += interval.duration();
         return {};
@@ -51,7 +59,7 @@ bool check_simulation() {
     return simulation.finalize().ok() && status.ok() && published;
 }
 
-} // namespace
+}  // namespace
 
 int main() {
     const nexora::TimeInterval interval{0.0, 0.5, 0.5};
@@ -64,8 +72,8 @@ int main() {
     const auto index = nexora::checked_integer_cast<nexora::LocalIndex>(42);
     const bool valid = step_status.ok() &&
                        rejected_step.code() == nexora::StatusCode::invalid_argument &&
-                       unavailable_step.code() == nexora::StatusCode::invalid_state &&
-                       index.ok() && index.value() == 42 && interval.duration() == 0.5 &&
+                       unavailable_step.code() == nexora::StatusCode::invalid_state && index.ok() &&
+                       index.value() == 42 && interval.duration() == 0.5 &&
                        check_installed_time_interval() && check_simulation();
     return valid ? 0 : 1;
 }

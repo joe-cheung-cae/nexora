@@ -1,21 +1,21 @@
-#include "wcsph_oracle.hpp"
-
 #include <cstdint>
 #include <cstdlib>
 #include <iomanip>
-#include <new>
-#include <optional>
 #include <methods/sph/PrescribedMovingWall3D.hpp>
+#include <new>
 #include <nexora/simulation/Simulation.hpp>
+#include <numbers>
+#include <optional>
 #include <participants/sph/WcsphParticipant3D.hpp>
 #include <participants/sph/WcsphStep3D.hpp>
 #include <prescribed_motion/PrescribedMotion.hpp>
-#include <numbers>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
 #include <utility>
+
+#include "wcsph_oracle.hpp"
 
 namespace {
 
@@ -51,14 +51,26 @@ void* allocate_test_storage(std::size_t bytes) {
     }
 }
 
-} // namespace
+}  // namespace
 
-void* operator new(std::size_t bytes) { return allocate_test_storage(bytes); }
-void* operator new[](std::size_t bytes) { return allocate_test_storage(bytes); }
-void operator delete(void* allocation) noexcept { std::free(allocation); }
-void operator delete[](void* allocation) noexcept { std::free(allocation); }
-void operator delete(void* allocation, std::size_t) noexcept { std::free(allocation); }
-void operator delete[](void* allocation, std::size_t) noexcept { std::free(allocation); }
+void* operator new(std::size_t bytes) {
+    return allocate_test_storage(bytes);
+}
+void* operator new[](std::size_t bytes) {
+    return allocate_test_storage(bytes);
+}
+void operator delete(void* allocation) noexcept {
+    std::free(allocation);
+}
+void operator delete[](void* allocation) noexcept {
+    std::free(allocation);
+}
+void operator delete(void* allocation, std::size_t) noexcept {
+    std::free(allocation);
+}
+void operator delete[](void* allocation, std::size_t) noexcept {
+    std::free(allocation);
+}
 
 namespace nexora::sph {
 
@@ -105,8 +117,7 @@ struct WcsphTestAccess {
     static std::vector<LocalIndex> row_to_input(const WcsphParticipant3D& participant) {
         const auto& rows = participant.accepted_->geometry.owned_row_to_input;
         std::vector<LocalIndex> result;
-        for (std::size_t row = 0; row < rows.extent(0); ++row)
-            result.push_back(rows(row));
+        for (std::size_t row = 0; row < rows.extent(0); ++row) result.push_back(rows(row));
         return result;
     }
     static std::array<std::vector<real>, 2> rates(const WcsphParticipant3D& participant) {
@@ -122,20 +133,20 @@ struct WcsphTestAccess {
         double initial_phase, elapsed, maximum_step;
         friend bool operator==(const WallGroupValue&, const WallGroupValue&) = default;
     };
-    static std::map<std::uint64_t, WallGroupValue>
-    wall_groups(const WcsphParticipant3D& participant) {
+    static std::map<std::uint64_t, WallGroupValue> wall_groups(
+        const WcsphParticipant3D& participant) {
         const auto& group_states = participant.accepted_->wall_phases;
         std::map<std::uint64_t, WallGroupValue> result;
         for (std::size_t i = 0; i < group_states.extent(0); ++i) {
             const auto& group = group_states(i);
-            result.emplace(group.group_id, WallGroupValue{group.time.initial_phase, group.time.elapsed,
-                                                         group.maximum_step});
+            result.emplace(group.group_id, WallGroupValue{group.time.initial_phase,
+                                                          group.time.elapsed, group.maximum_step});
         }
         return result;
     }
 };
 
-} // namespace nexora::sph
+}  // namespace nexora::sph
 
 namespace {
 using namespace nexora;
@@ -161,13 +172,15 @@ StageSample committed_grid_sample(const sph::WcsphParticipant3D& participant) {
         const auto id = fields.ids(slot);
         result.particles.push_back(
             {{fields.position(slot, 0), fields.position(slot, 1), fields.position(slot, 2)},
-             fields.mass(slot), id, fields.ghost(slot)});
+             fields.mass(slot),
+             id,
+             fields.ghost(slot)});
         if (fields.ghost(slot)) {
             auto& pairs = result.neighbors[id];
             query.for_each_neighbor_of_slot(static_cast<LocalIndex>(slot),
-                [&](LocalIndex other, double distance) {
-                    pairs.emplace_back(fields.ids(other), distance);
-                });
+                                            [&](LocalIndex other, double distance) {
+                                                pairs.emplace_back(fields.ids(other), distance);
+                                            });
         }
     }
     const auto owned = query.owned_slots();
@@ -199,7 +212,8 @@ CommittedSample committed(const sph::WcsphParticipant3D& participant) {
 void expect_same_rows(const CommittedSample& actual, const CommittedSample& expected) {
     ASSERT_EQ(actual.rows.size(), expected.rows.size());
     for (std::size_t i = 0; i < actual.rows.size(); ++i)
-        EXPECT_EQ(actual.rows[i], expected.rows[i]) << "row " << i << ", expected ID " << expected.rows[i].id;
+        EXPECT_EQ(actual.rows[i], expected.rows[i])
+            << "row " << i << ", expected ID " << expected.rows[i].id;
 }
 
 void expect_same_sample(const CommittedSample& actual, const CommittedSample& expected) {
@@ -212,16 +226,24 @@ void expect_same_sample(const CommittedSample& actual, const CommittedSample& ex
 struct ForceObservation {
     const CommittedSample& fields;
     const StageSample& stage;
-    std::size_t row_count() const { return fields.rows.size(); }
-    std::uint64_t row_id(std::size_t row) const { return fields.rows[row].id; }
-    real density(std::size_t row) const { return fields.rows[row].density; }
-    Result<real> pressure(std::size_t row) const { return fields.rows[row].pressure; }
+    std::size_t row_count() const {
+        return fields.rows.size();
+    }
+    std::uint64_t row_id(std::size_t row) const {
+        return fields.rows[row].id;
+    }
+    real density(std::size_t row) const {
+        return fields.rows[row].density;
+    }
+    Result<real> pressure(std::size_t row) const {
+        return fields.rows[row].pressure;
+    }
     Result<std::array<real, 3>> pressure_acceleration(std::size_t row) const {
         return fields.rows[row].pressure_acceleration;
     }
-    template <class Visit> void for_each_neighbor(std::size_t row, Visit&& visit) const {
-        for (const auto& [id, distance] : stage.neighbors.at(row_id(row)))
-            visit(id, distance);
+    template <class Visit>
+    void for_each_neighbor(std::size_t row, Visit&& visit) const {
+        for (const auto& [id, distance] : stage.neighbors.at(row_id(row))) visit(id, distance);
     }
 };
 
@@ -243,8 +265,7 @@ struct Trajectory {
 sph::Velocity3D input_velocity(const Trajectory& state) {
     sph::Velocity3D result("test.initial_velocity", state.particles.size());
     for (std::size_t i = 0; i < state.particles.size(); ++i)
-        for (int k = 0; k < 3; ++k)
-            result(i, k) = state.velocity.at(state.particles[i].id)[k];
+        for (int k = 0; k < 3; ++k) result(i, k) = state.velocity.at(state.particles[i].id)[k];
     return result;
 }
 sph::Values seed_density(const std::vector<Particle>& particles) {
@@ -282,7 +303,8 @@ Trajectory advance_reference(const Trajectory& state, const FluidSamples& curren
     for (auto& p : next.particles) {
         const auto& now = current.at(p.id);
         const auto& old = state.previous.empty() ? now : state.previous.at(p.id);
-        const auto integrate = [&](long double y, long double previous, long double f, long double f0) {
+        const auto integrate = [&](long double y, long double previous, long double f,
+                                   long double f0) {
             if (centered)
                 return previous + 2 * dt * f;
             const auto slope = state.previous_dt ? (f - f0) / state.previous_dt : 0.L;
@@ -293,8 +315,9 @@ Trajectory advance_reference(const Trajectory& state, const FluidSamples& curren
         for (int axis = 0; axis < 3; ++axis) {
             p.position[axis] += static_cast<long double>(dt) *
                                 (now.velocity[axis] + .5L * dt * now.acceleration[axis]);
-            next.velocity[p.id][axis] = static_cast<real>(integrate(
-                now.velocity[axis], old.velocity[axis], now.acceleration[axis], old.acceleration[axis]));
+            next.velocity[p.id][axis] =
+                static_cast<real>(integrate(now.velocity[axis], old.velocity[axis],
+                                            now.acceleration[axis], old.acceleration[axis]));
         }
     }
     next.previous = current;
@@ -348,8 +371,8 @@ void check_trajectory(const CommittedSample& sample, const Trajectory& expected,
         }
         const auto pressure = row.pressure;
         const auto acceleration = row.pressure_acceleration;
-        const long double density_error = std::abs(static_cast<long double>(row.density) -
-                                                   independent_force.csr.density.at(id));
+        const long double density_error =
+            std::abs(static_cast<long double>(row.density) - independent_force.csr.density.at(id));
         const long double pressure_error =
             std::abs(static_cast<long double>(pressure) - independent_force.pressure.at(id));
         EXPECT_LE(density_error, tolerance * independent_force.csr.density.at(id));
@@ -364,9 +387,9 @@ void check_trajectory(const CommittedSample& sample, const Trajectory& expected,
                 maximum->position =
                     std::max(maximum->position,
                              std::abs(static_cast<long double>(position[k]) - source->position[k]));
-                maximum->velocity =
-                    std::max(maximum->velocity, std::abs(static_cast<long double>(velocity[k]) -
-                                                         expected.velocity.at(id)[k]));
+                maximum->velocity = std::max(
+                    maximum->velocity,
+                    std::abs(static_cast<long double>(velocity[k]) - expected.velocity.at(id)[k]));
                 maximum->acceleration[k] = std::max(maximum->acceleration[k], acceleration_error);
             }
         }
@@ -389,8 +412,7 @@ void check_trajectory(const CommittedSample& sample, const Trajectory& expected,
     for (const auto& row : sample.rows) {
         const auto index = csr.row_by_id.at(row.id);
         std::vector<std::uint64_t> neighbors;
-        for (const auto& [id, distance] : stage.neighbors.at(row.id))
-            neighbors.push_back(id);
+        for (const auto& [id, distance] : stage.neighbors.at(row.id)) neighbors.push_back(id);
         std::sort(neighbors.begin(), neighbors.end());
         EXPECT_EQ(neighbors,
                   (std::vector<std::uint64_t>(csr.ids.begin() + csr.offsets[index],
@@ -425,12 +447,11 @@ TEST(SphVerlet, ConnectedThreeDimensionalCloudChangesNeighborsAcrossSteps) {
     Fields fields(expected.particles);
     const auto velocity = input_velocity(expected);
     sph::WcsphParticipant3D participant(fields.get(), 1000, parameters, velocity,
-                                   seed_density(expected.particles));
+                                        seed_density(expected.particles));
     Simulation simulation(participant);
     ASSERT_TRUE(simulation.initialize().ok());
-    ASSERT_NO_FATAL_FAILURE(
-        check_trajectory(committed(participant), expected, parameters.eos, 0,
-                         nullptr, &participant));
+    ASSERT_NO_FATAL_FAILURE(check_trajectory(committed(participant), expected, parameters.eos, 0,
+                                             nullptr, &participant));
 
     bool neighbors_changed = false;
     constexpr double dt = .04;
@@ -439,9 +460,8 @@ TEST(SphVerlet, ConnectedThreeDimensionalCloudChangesNeighborsAcrossSteps) {
         const auto csr = explicit_csr(expected.particles);
         neighbors_changed |= csr.offsets != initial_csr.offsets || csr.ids != initial_csr.ids;
         ASSERT_TRUE(simulation.run(dt).ok());
-        ASSERT_NO_FATAL_FAILURE(
-            check_trajectory(committed(participant), expected, parameters.eos, step,
-                             nullptr, &participant));
+        ASSERT_NO_FATAL_FAILURE(check_trajectory(committed(participant), expected, parameters.eos,
+                                                 step, nullptr, &participant));
     }
     EXPECT_TRUE(neighbors_changed);
     ASSERT_TRUE(simulation.finalize().ok());
@@ -464,8 +484,8 @@ TEST(SphVerlet, UniformVelocityCrossesCells) {
         expected = all_pairs_step(expected, parameters.eos, .125);
         ASSERT_TRUE(simulation.run(.125).ok());
         const auto current = committed(participant);
-        ASSERT_NO_FATAL_FAILURE(check_trajectory(current, expected, parameters.eos, step, nullptr,
-                                                 &participant));
+        ASSERT_NO_FATAL_FAILURE(
+            check_trajectory(current, expected, parameters.eos, step, nullptr, &participant));
         for (const auto& row : current.rows)
             EXPECT_EQ(row.velocity, (std::array<real, 3>{4, 1, -2}));
     }
@@ -482,7 +502,7 @@ TEST(SphVerlet, UnequalMassTrajectoryMatchesIndependentCsrAndMomentum) {
     Fields fields(expected.particles);
     auto velocity = input_velocity(expected);
     sph::WcsphParticipant3D participant(fields.get(), 1000, parameters, velocity,
-                                   seed_density(expected.particles));
+                                        seed_density(expected.particles));
     Simulation simulation(participant);
     ASSERT_TRUE(simulation.initialize().ok());
     const auto initial = committed(participant);
@@ -495,8 +515,8 @@ TEST(SphVerlet, UnequalMassTrajectoryMatchesIndependentCsrAndMomentum) {
         const auto next = all_pairs_step(expected, parameters.eos, dt);
         ASSERT_TRUE(simulation.run(dt).ok());
         const auto snapshot = committed(participant);
-        ASSERT_NO_FATAL_FAILURE(check_trajectory(snapshot, next, parameters.eos, step, &maximum,
-                                                 &participant));
+        ASSERT_NO_FATAL_FAILURE(
+            check_trajectory(snapshot, next, parameters.eos, step, &maximum, &participant));
         std::array<long double, 3> momentum{}, absolute{};
         for (const auto& row : snapshot.rows) {
             const auto mass = row.mass;
@@ -518,14 +538,13 @@ TEST(SphVerlet, UnequalMassTrajectoryMatchesIndependentCsrAndMomentum) {
             vmax = std::max(vmax, std::sqrt(square));
         }
         const double expected_cfl = parameters.cfl / (parameters.eos.sound_speed + vmax);
-        EXPECT_NEAR(participant.time_constraint().maximum_step,
-                    expected_cfl, 16 * std::numeric_limits<real>::epsilon() * expected_cfl);
+        EXPECT_NEAR(participant.time_constraint().maximum_step, expected_cfl,
+                    16 * std::numeric_limits<real>::epsilon() * expected_cfl);
         expected = next;
     }
     const auto latest = committed(participant);
     EXPECT_GT(latest.stamp.layout.value(), initial.stamp.layout.value());
-    EXPECT_LT(participant.time_constraint().maximum_step,
-              initial_cfl);
+    EXPECT_LT(participant.time_constraint().maximum_step, initial_cfl);
     const auto record = [&](const char* key, long double value) {
         std::ostringstream text;
         text << std::scientific << std::setprecision(17) << value;
@@ -546,7 +565,7 @@ TEST(SphVerlet, GridCapacityFailurePreservesRowsAndTime) {
                              {{11, {-.5, 0, 0}}, {22, {.5, 0, 0}}}};
     Fields fields(initial.particles);
     sph::WcsphParticipant3D participant(fields.get(), 2, parameters, input_velocity(initial),
-                                   seed_density(initial.particles));
+                                        seed_density(initial.particles));
     Simulation simulation(participant);
     ASSERT_TRUE(simulation.initialize().ok());
     const auto before = committed(participant);
@@ -595,7 +614,8 @@ TEST(SphVerlet, DurationOutsideSolverRangePreservesRowsAndTime) {
     ASSERT_GT(too_small, 0);
     ASSERT_EQ(static_cast<real>(too_small), 0);
     for (double dt : {too_small, too_large}) {
-        sph::WcsphParticipant3D participant(fields.get(), 1, {{1, smallest, 1}, 1}, velocity, fields.mass);
+        sph::WcsphParticipant3D participant(fields.get(), 1, {{1, smallest, 1}, 1}, velocity,
+                                            fields.mass);
         Simulation simulation(participant);
         ASSERT_TRUE(simulation.initialize().ok());
         ASSERT_EQ(participant.time_constraint().maximum_step, largest);
@@ -689,8 +709,7 @@ TEST(SphVerlet, DirectStepRequiresTheAcceptedBeginAndMatchingEnd) {
     ASSERT_TRUE(participant.initialize(1).ok());
     const TimeInterval interval{1, 1.125, .125};
     const auto before = committed(participant);
-    for (const auto invalid : {TimeInterval{1.25, 1.375, .125},
-                               TimeInterval{1, 1.126, .125}})
+    for (const auto invalid : {TimeInterval{1.25, 1.375, .125}, TimeInterval{1, 1.126, .125}})
         EXPECT_EQ(participant.step(invalid).code(), StatusCode::invalid_argument);
     expect_same_sample(committed(participant), before);
     ASSERT_TRUE(participant.step(interval).ok());
@@ -768,8 +787,8 @@ TEST(SphVerlet, CommittedMetadataWithNoWallOrRows) {
         }
         constexpr double fluid_bound = std::is_same_v<real, float> ? 0x1.999998p-2 : .4;
         const double maximum_step = has_fluid ? fluid_bound : .5;
-        sph::WcsphParticipant3D participant(fields.get(), has_fluid ? 1 : 0,
-                                            parameters, velocity, density);
+        sph::WcsphParticipant3D participant(fields.get(), has_fluid ? 1 : 0, parameters, velocity,
+                                            density);
         Simulation simulation(participant, 2);
         ASSERT_TRUE(simulation.initialize().ok());
         expect_metadata(participant, simulation, 2, 0, maximum_step);
@@ -822,7 +841,8 @@ double independent_acoustic_step(const Velocities& velocity,
                                  const sph::WcsphVerletParameters& parameters) {
     double maximum_speed{};
     for (const auto& [id, v] : velocity)
-        maximum_speed = std::max(maximum_speed, std::hypot(double(v[0]), double(v[1]), double(v[2])));
+        maximum_speed =
+            std::max(maximum_speed, std::hypot(double(v[0]), double(v[1]), double(v[2])));
     return parameters.cfl * parameters.smoothing_length /
            (parameters.eos.sound_speed + maximum_speed);
 }
@@ -830,7 +850,8 @@ double independent_acoustic_step(const Velocities& velocity,
 TEST(SphVerlet, InitializationMapsExplicitValuesAcrossInputPermutations) {
     const sph::WcsphVerletParameters parameters{{1, .25, 3}, .5};
     const Trajectory initial{
-        {{{2.25, .25, .5}, 1.25, 91, 0}, {{.25, .375, .5}, .75, 12, 0},
+        {{{2.25, .25, .5}, 1.25, 91, 0},
+         {{.25, .375, .5}, .75, 12, 0},
          {{1.25, .25, .375}, 1.5, 63, 0}},
         {{91, {1, .125, -.25}}, {12, {-.5, .25, .875}}, {63, {.25, -.5, .125}}},
         {{91, 1.25}, {12, .875}, {63, 1.5}}};
@@ -848,7 +869,8 @@ TEST(SphVerlet, InitializationMapsExplicitValuesAcrossInputPermutations) {
     };
     auto first_density = density(initial);
     sph::WcsphParticipant3D participant(first.get(), 64, parameters, first_velocity, first_density);
-    sph::WcsphParticipant3D direct(second.get(), 64, parameters, second_velocity, density(reordered));
+    sph::WcsphParticipant3D direct(second.get(), 64, parameters, second_velocity,
+                                   density(reordered));
     Simulation simulation(participant), direct_sim(direct);
     ASSERT_TRUE(simulation.initialize().ok());
     ASSERT_TRUE(direct_sim.initialize().ok());
@@ -864,8 +886,8 @@ TEST(SphVerlet, InitializationMapsExplicitValuesAcrossInputPermutations) {
         EXPECT_EQ(row.density, initial.density.at(row.id));
         EXPECT_EQ(row.velocity, initial.velocity.at(row.id));
     }
-    ASSERT_NO_FATAL_FAILURE(check_trajectory(original, initial, parameters.eos, 0,
-                                             nullptr, &participant));
+    ASSERT_NO_FATAL_FAILURE(
+        check_trajectory(original, initial, parameters.eos, 0, nullptr, &participant));
     const auto bound = independent_acoustic_step(initial.velocity, parameters);
     EXPECT_NEAR(participant.time_constraint().maximum_step, bound,
                 8 * std::numeric_limits<real>::epsilon() * bound);
@@ -875,23 +897,22 @@ TEST(SphVerlet, InitializationMapsExplicitValuesAcrossInputPermutations) {
     for (std::size_t i = 0; i < initial.particles.size(); ++i) {
         first.position(i, 0) += 10;
         first_density(i) = 9;
-        for (int axis = 0; axis < 3; ++axis)
-            first_velocity(i, axis) = 10;
+        for (int axis = 0; axis < 3; ++axis) first_velocity(i, axis) = 10;
     }
     expect_same_rows(committed(participant), original);
     ASSERT_TRUE(simulation.run(.125).ok());
     ASSERT_TRUE(direct_sim.run(.125).ok());
     const auto endpoint = all_pairs_step(initial, parameters.eos, .125);
     const auto current = committed(participant);
-    ASSERT_NO_FATAL_FAILURE(check_trajectory(current, endpoint, parameters.eos, 1,
-                                             nullptr, &participant));
+    ASSERT_NO_FATAL_FAILURE(
+        check_trajectory(current, endpoint, parameters.eos, 1, nullptr, &participant));
     expect_same_rows(current, committed(direct));
     ASSERT_TRUE(simulation.finalize().ok());
     ASSERT_TRUE(direct_sim.finalize().ok());
 }
 
 class StepAllocations {
-  public:
+   public:
     struct Event {
         bool allocated;
         std::string label;
@@ -922,8 +943,7 @@ class StepAllocations {
 
     std::size_t peak(std::size_t first, std::size_t last) const {
         std::size_t result{};
-        for (std::size_t i = first; i < last; ++i)
-            result = std::max(result, events[i].controlled);
+        for (std::size_t i = first; i < last; ++i) result = std::max(result, events[i].controlled);
         return result;
     }
 
@@ -945,7 +965,7 @@ class StepAllocations {
 
     std::vector<Event> events;
 
-  private:
+   private:
     template <bool allocated>
     static void record(Kokkos::Tools::SpaceHandle, const char* label, const void* address,
                        std::uint64_t bytes) noexcept {
@@ -1018,7 +1038,7 @@ TEST(SphVerlet, HistoryAndCandidatesRespectControlledByteLimit) {
     constexpr std::size_t r = sizeof(real), i = sizeof(LocalIndex);
     constexpr std::size_t historical = 2 * (12 * r + 9 + 3 * i) + 2 * i;
     constexpr std::size_t insufficient = historical + 6 * r;
-    constexpr std::size_t limit = historical + 2 * (17 + 9) * r; // Two rows of multistep history.
+    constexpr std::size_t limit = historical + 2 * (17 + 9) * r;  // Two rows of multistep history.
     constexpr double dt = .125;
     {
         sph::WcsphParticipant3D participant(fields.get(), 1, parameters, velocity, density,
@@ -1027,7 +1047,7 @@ TEST(SphVerlet, HistoryAndCandidatesRespectControlledByteLimit) {
         ASSERT_TRUE(simulation.initialize().ok());
         const auto before = committed(participant);
         const auto bytes = participant.resource_usage().controlled_bytes;
-        EXPECT_EQ(bytes, historical + 2 * i + 2 * r); // Initial continuity rates.
+        EXPECT_EQ(bytes, historical + 2 * i + 2 * r);  // Initial continuity rates.
         ::testing::Test::RecordProperty("controlled_initial", bytes);
         const auto maximum_step = participant.time_constraint().maximum_step;
         EXPECT_EQ(simulation.run(dt, 2).code(), StatusCode::resource_exhausted);
@@ -1114,8 +1134,8 @@ FixedWallForce fixed_wall_force(const Trajectory& state, const Particle& wall, d
         const auto separation = static_cast<long double>(wall.position[0]) - fluid.position[0];
         const auto distance = std::abs(separation);
         if (distance < 2) {
-            const auto weight = std::pow(2 - distance, 3) -
-                                4 * std::pow(std::max(1 - distance, 0.L), 3);
+            const auto weight =
+                std::pow(2 - distance, 3) - 4 * std::pow(std::max(1 - distance, 0.L), 3);
             weighted_pressure += weight * (pressure + rho * gravity * separation);
             weights += weight;
         }
@@ -1133,10 +1153,11 @@ FixedWallForce fixed_wall_force(const Trajectory& state, const Particle& wall, d
             const auto distance = std::abs(delta);
             if (distance > 0 && distance < 2) {
                 const long double radial = distance < 1
-                    ? 3 - 2.25L * distance
-                    : .75L * std::pow(2 - distance, 2) / distance;
+                                               ? 3 - 2.25L * distance
+                                               : .75L * std::pow(2 - distance, 2) / distance;
                 acceleration += other.mass * radial * delta *
-                    (coefficient.at(fluid.id) + coefficient.at(other.id)) / std::acos(-1.L);
+                                (coefficient.at(fluid.id) + coefficient.at(other.id)) /
+                                std::acos(-1.L);
             }
         }
         result.acceleration.emplace(fluid.id, static_cast<real>(acceleration));
@@ -1149,10 +1170,12 @@ struct FixedWallStep {
     std::map<std::uint64_t, long double> start_rate, end_rate;
 };
 
-FixedWallStep wall_reference_step(const Trajectory& state, const std::map<std::uint64_t, real>& pressure_force,
-                                 double gravity, double dt, const std::vector<Particle>& walls,
-                                 const Velocities& wall_velocity, const std::vector<Particle>& next_walls,
-                                 const Velocities& next_wall_velocity) {
+FixedWallStep wall_reference_step(const Trajectory& state,
+                                  const std::map<std::uint64_t, real>& pressure_force,
+                                  double gravity, double dt, const std::vector<Particle>& walls,
+                                  const Velocities& wall_velocity,
+                                  const std::vector<Particle>& next_walls,
+                                  const Velocities& next_wall_velocity) {
     auto sources = state.particles;
     sources.insert(sources.end(), walls.begin(), walls.end());
     auto velocity = state.velocity;
@@ -1189,16 +1212,15 @@ std::vector<Particle> ordered_with_wall(const Trajectory& state, const Particle&
     sorted.push_back(wall);
     const auto key = [](const Particle& particle) {
         const auto& x = particle.position;
-        return std::tuple{std::floor(.5 * x[2]), std::floor(.5 * x[1]),
-                          std::floor(.5 * x[0]), particle.id};
+        return std::tuple{std::floor(.5 * x[2]), std::floor(.5 * x[1]), std::floor(.5 * x[0]),
+                          particle.id};
     };
     std::sort(sorted.begin(), sorted.end(),
               [&](const auto& a, const auto& b) { return key(a) < key(b); });
     return sorted;
 }
 
-void expect_stage_query(const StageSample& sampled, const Trajectory& state,
-                        const Particle& wall) {
+void expect_stage_query(const StageSample& sampled, const Trajectory& state, const Particle& wall) {
     constexpr double eps = std::numeric_limits<real>::epsilon();
     const auto expected = ordered_with_wall(state, wall);
     ASSERT_EQ(sampled.particles.size(), expected.size());
@@ -1262,9 +1284,9 @@ void expect_fixed_rows(const CommittedSample& current, const Trajectory& expecte
 TEST(SphVerlet, CommittedNeighborsAndRatesSurviveGridEviction) {
     constexpr double gravity = .03125, dt = .25;
     const sph::WcsphVerletParameters parameters{{1, .5, 1}, 1, {gravity, 0, 0}};
-    const Trajectory initial{
-        {{{2.125, 0, 0}, 1.25, 77, 0}, {{1.8125, 0, 0}, .75, 42, 0}},
-        {{77, {-1.5, 0, 0}}, {42, {1.25, 0, 0}}}, {{77, 1.5}, {42, 1.25}}};
+    const Trajectory initial{{{{2.125, 0, 0}, 1.25, 77, 0}, {{1.8125, 0, 0}, .75, 42, 0}},
+                             {{77, {-1.5, 0, 0}}, {42, {1.25, 0, 0}}},
+                             {{77, 1.5}, {42, 1.25}}};
     const Particle wall{{2, 0, 0}, 2.25, 50, 1};
     const Fields fields(initial.particles), fixed({wall});
     const sph::FixedWallParticles3D boundary{fixed.position, fixed.mass, fixed.ids};
@@ -1346,9 +1368,14 @@ struct M4FixedWallFixture {
     }
 
     sph::WcsphParticipant3D participant(sph::WcsphParticipant3D::ResourceLimits limits = {}) const {
-        return {fluid.get(), 16, {{2, 1, 1}, 1, {}, .5}, velocity, density,
+        return {fluid.get(),
+                16,
+                {{2, 1, 1}, 1, {}, .5},
+                velocity,
+                density,
                 sph::FixedWallParticles3D{wall.position, wall.mass, wall.ids},
-                ParticipantId{1}, limits};
+                ParticipantId{1},
+                limits};
     }
 };
 
@@ -1359,8 +1386,9 @@ TEST(SphVerlet, RegularStepUpdatesOneGridAndEvaluatesEachDerivativeOnce) {
     sph::Velocity3D velocity("probe.velocity", 2);
     velocity(0, 0) = .03125;
     velocity(1, 0) = -.015625;
-    sph::WcsphParticipant3D participant(fluid.get(), 32, {{1, .5, 1}, .5}, velocity, fluid.mass,
-                                       sph::FixedWallParticles3D{walls.position, walls.mass, walls.ids});
+    sph::WcsphParticipant3D participant(
+        fluid.get(), 32, {{1, .5, 1}, .5}, velocity, fluid.mass,
+        sph::FixedWallParticles3D{walls.position, walls.mass, walls.ids});
     constexpr double dt = .03125;
     Simulation simulation(participant);
     ASSERT_TRUE(simulation.initialize().ok());
@@ -1371,9 +1399,12 @@ TEST(SphVerlet, RegularStepUpdatesOneGridAndEvaluatesEachDerivativeOnce) {
     launches = {};
     const auto count = [](const char* label, std::uint32_t, std::uint64_t*) {
         const std::string_view kernel(label);
-        if (kernel == "sph.grid.validate") ++launches[0];
-        if (kernel == "sph.continuity.evaluate_density_rate") ++launches[1];
-        if (kernel == "sph.pressure.acceleration") ++launches[2];
+        if (kernel == "sph.grid.validate")
+            ++launches[0];
+        if (kernel == "sph.continuity.evaluate_density_rate")
+            ++launches[1];
+        if (kernel == "sph.pressure.acceleration")
+            ++launches[2];
     };
     const auto previous = get_callbacks();
     set_begin_parallel_for_callback(count);
@@ -1440,7 +1471,8 @@ TEST(SphVerlet, RegularStepBudgetFailureAllowsShorterRetry) {
         time += small;
         expect_same_sample(committed(participant), committed(reference));
         EXPECT_EQ(WcsphTestAccess::rates(participant), WcsphTestAccess::rates(reference));
-        EXPECT_EQ(participant.time_constraint().maximum_step, reference.time_constraint().maximum_step);
+        EXPECT_EQ(participant.time_constraint().maximum_step,
+                  reference.time_constraint().maximum_step);
     }
     RecordProperty("retry_budget_bytes", upper);
     ASSERT_TRUE(direct.finalize().ok());
@@ -1452,10 +1484,11 @@ TEST(SphVerlet, RegularStepBudgetFailureAllowsShorterRetry) {
 // publication. The Serial HostSpace deallocation callback runs after building its label.
 // Stop counting when the cold grid is installed, before old-state teardown can allocate.
 class PressurePublicationFault {
-  public:
+   public:
     PressurePublicationFault(std::size_t fail_at, const sph::WcsphParticipant3D& participant)
         : previous_(Kokkos::Tools::Experimental::get_callbacks()) {
-        host_fault = {.fail_at = fail_at, .committed_grid = &WcsphTestAccess::committed_grid(participant)};
+        host_fault = {.fail_at = fail_at,
+                      .committed_grid = &WcsphTestAccess::committed_grid(participant)};
         Kokkos::Tools::Experimental::set_deallocate_data_callback(
             [](Kokkos::Tools::SpaceHandle, const char* label, const void*, std::uint64_t) {
                 if (std::string_view(label) == "sph.pressure_over_density_squared")
@@ -1469,7 +1502,7 @@ class PressurePublicationFault {
     PressurePublicationFault(const PressurePublicationFault&) = delete;
     PressurePublicationFault& operator=(const PressurePublicationFault&) = delete;
 
-  private:
+   private:
     Kokkos::Tools::Experimental::EventSet previous_;
 };
 
@@ -1628,7 +1661,6 @@ TEST(SphVerlet, SimulationFinalizeFailsDuringCommittedRowVisit) {
     EXPECT_EQ(participant.resource_usage().controlled_bytes, 0u);
 }
 
-
 TEST(SphVerlet, LateCflFailurePreservesPublishedFieldsAndReleasesCandidate) {
     const Fields fields({{{0, 0, 0}, 1, 11, 0}});
     const sph::Velocity3D velocity("late_cfl.velocity", 1);
@@ -1681,8 +1713,8 @@ TEST(SphVerlet, FixedWallBudgetRejectionPreservesRowsAndWall) {
     ASSERT_TRUE(direct.run(dt).ok());
     const auto expected = committed(reference);
     const auto expected_maximum_step = reference.time_constraint().maximum_step;
-    const auto step_peak = reference_allocations->peak(after_initialize,
-                                                       reference_allocations->events.size());
+    const auto step_peak =
+        reference_allocations->peak(after_initialize, reference_allocations->events.size());
     ASSERT_GT(step_peak, initial_peak);
     ASSERT_TRUE(direct.finalize().ok());
     reference_allocations.reset();
@@ -1745,7 +1777,7 @@ TEST(SphVerlet, FixedWallBudgetRejectionPreservesRowsAndWall) {
     EXPECT_EQ(participant.resource_usage().controlled_bytes, 0u);
 }
 
-} // namespace
+}  // namespace
 
 namespace {
 
@@ -1779,8 +1811,8 @@ TEST(SphVerlet, WallAssemblyRejectsInvalidParticles) {
     const sph::WcsphVerletParameters parameters{{1, 1, 1}, .5};
     const auto assemble = [&](const Fields& fields,
                               std::optional<TrajectoryInput> trajectory = std::nullopt) {
-        sph::WcsphParticipant3D participant(
-            empty.get(), 4, parameters, {}, {}, WallGroups{{1, wall_fields(fields), trajectory}});
+        sph::WcsphParticipant3D participant(empty.get(), 4, parameters, {}, {},
+                                            WallGroups{{1, wall_fields(fields), trajectory}});
         const auto result = participant.initialize(0);
         EXPECT_EQ(participant.resource_usage().controlled_bytes, 0u);
         EXPECT_FALSE(participant.read_committed_wall(21).ok());
@@ -1799,8 +1831,8 @@ TEST(SphVerlet, WallAssemblyRejectsInvalidParticles) {
         ++calls;
         return WallMotion{};
     };
-    for (const real x : {std::numeric_limits<real>::quiet_NaN(),
-                         std::numeric_limits<real>::infinity()}) {
+    for (const real x :
+         {std::numeric_limits<real>::quiet_NaN(), std::numeric_limits<real>::infinity()}) {
         particles.position(0, 0) = x;
         EXPECT_EQ(assemble(particles), StatusCode::invalid_argument);
         EXPECT_EQ(assemble(particles, moving), StatusCode::invalid_argument);
@@ -1815,8 +1847,7 @@ TEST(SphVerlet, WallAssemblyRejectsInvalidParticles) {
 
 TEST(SphVerlet, MovingWallRejectsUnrepresentableGroupDurationBeforeSampling) {
     constexpr double t = 0x1p52;
-    const Fields empty({}), first({{{.25, 0, 0}, 2, 70, 1}}),
-        second({{{.5, 0, 0}, 3, 71, 1}});
+    const Fields empty({}), first({{{.25, 0, 0}, 2, 70, 1}}), second({{{.5, 0, 0}, 3, 71, 1}});
     const sph::WcsphVerletParameters parameters{{1, 0x1p-54, 7}, .5};
     struct Case {
         double request, resolution, span;
@@ -1833,7 +1864,8 @@ TEST(SphVerlet, MovingWallRejectsUnrepresentableGroupDurationBeforeSampling) {
         };
         auto permissive = precise;
         permissive.time_resolution = 1;
-        const WallGroups groups{{10, wall_fields(first), permissive}, {11, wall_fields(second), precise}};
+        const WallGroups groups{{10, wall_fields(first), permissive},
+                                {11, wall_fields(second), precise}};
         sph::WcsphParticipant3D participant(empty.get(), 64, parameters, {}, {}, groups);
         Simulation simulation(participant, -t);
         ASSERT_TRUE(simulation.initialize().ok());
@@ -1864,7 +1896,7 @@ TEST(SphVerlet, MovingWallActualSpanMustFitItsExplicitLimit) {
     auto trajectory = stationary_motion(limit);
     trajectory.time_resolution = 1e-12;
     sph::WcsphParticipant3D participant(fluid.get(), 1, {{1, .25, 1}, 1}, {}, {},
-                                       WallGroups{{1, wall_fields(particles), trajectory}});
+                                        WallGroups{{1, wall_fields(particles), trajectory}});
     Simulation simulation(participant);
     ASSERT_TRUE(simulation.initialize().ok());
     ASSERT_TRUE(simulation.run(1.).ok());
@@ -1900,8 +1932,8 @@ TEST(SphVerlet, MovingWallFiniteEndpointPublishesAndRejectsAnotherStep) {
         ASSERT_EQ(calls.size(), 1u);
         expect_metadata(participant, simulation, 0, 0, 1);
         const auto before = checked(participant.read_committed_wall(70));
-        const auto result = next_step > 0 ? simulation.run(std::array{.5, .5, next_step})
-                                          : simulation.run(.5, 2);
+        const auto result =
+            next_step > 0 ? simulation.run(std::array{.5, .5, next_step}) : simulation.run(.5, 2);
         if (next_step > 0) {
             EXPECT_EQ(result.code(), StatusCode::invalid_argument);
             EXPECT_EQ(result.message(), "participant finite time domain is exhausted");
@@ -1947,13 +1979,15 @@ TEST(SphVerlet, MovingWallSamplesAndPublishesRoundedFiniteEndpoint) {
         trajectory.period = period;
         trajectory.motion = [&](WallTime time, double phase) -> Result<WallMotion> {
             calls.push_back({time, phase});
-            const double expected = period > 0 ? 0. : (time.elapsed == 0 ? first_phase : last_phase);
+            const double expected =
+                period > 0 ? 0. : (time.elapsed == 0 ? first_phase : last_phase);
             if (phase != expected)
-                return Status{StatusCode::invalid_argument, "sample outside the expected wall phase"};
+                return Status{StatusCode::invalid_argument,
+                              "sample outside the expected wall phase"};
             return WallMotion{};
         };
         sph::WcsphParticipant3D participant(empty.get(), 64, parameters, {}, {},
-                                           WallGroups{{12, wall_fields(particles), trajectory}});
+                                            WallGroups{{12, wall_fields(particles), trajectory}});
         Simulation simulation(participant);
         ASSERT_TRUE(simulation.initialize().ok());
         const double dt = participant.time_constraint().maximum_step;
@@ -2036,7 +2070,8 @@ sph::WcsphParticipant3D piston_participant(const TrajectoryInput& trajectory) {
     sph::Values density("test.piston_fluid_density", 1);
     density(0) = 2;
     const sph::WcsphVerletParameters parameters{{1, piston_sound_speed, 1}, 1};
-    return {fluid.get(), 64, parameters, velocity, density, WallGroups{{21, wall_fields(particles), trajectory}}};
+    return {fluid.get(), 64,      parameters,
+            velocity,    density, WallGroups{{21, wall_fields(particles), trajectory}}};
 }
 
 struct ReplayMotion {
@@ -2044,7 +2079,9 @@ struct ReplayMotion {
 };
 
 ReplayMotion replay_piston(double time) {
-    struct Sample { double time, velocity; };
+    struct Sample {
+        double time, velocity;
+    };
     constexpr std::array<Sample, 4> samples{{{0, 0}, {.25, 1. / 32}, {.625, -1. / 64}, {1, 0}}};
     double translation{};
     for (std::size_t i = 1; i < samples.size(); ++i) {
@@ -2110,7 +2147,8 @@ TEST(SphVerlet, DiscreteWallReplayMatchesReferenceFluidImpulse) {
         const auto wall_value = checked(participant.read_committed_wall(29));
         ASSERT_EQ(state.stamp.time.physical_time, time);
         ASSERT_EQ(wall_value.stamp.time.physical_time, time);
-        EXPECT_NEAR(wall_value.position[0], piston_reference_position + replay_piston(time).translation,
+        EXPECT_NEAR(wall_value.position[0],
+                    piston_reference_position + replay_piston(time).translation,
                     2 * std::numeric_limits<real>::epsilon());
         if (time == 7. / 16) {
             // Density integrates the continuity equation driven by fluid-wall relative velocity.
@@ -2128,7 +2166,8 @@ TEST(SphVerlet, DiscreteWallReplayMatchesReferenceFluidImpulse) {
     EXPECT_NEAR(momentum_change, reference, tolerance);
     EXPECT_NEAR(momentum_change, impulse, tolerance);
     std::ostringstream report;
-    report << std::setprecision(16) << "reference=" << reference << ", rk4_refinement=" << std::abs(reference - coarser)
+    report << std::setprecision(16) << "reference=" << reference
+           << ", rk4_refinement=" << std::abs(reference - coarser)
            << ", sph_force_integral=" << impulse << ", fluid_momentum_change=" << momentum_change;
     RecordProperty("replay_impulse", report.str());
     ASSERT_TRUE(simulation.finalize().ok());
@@ -2144,18 +2183,20 @@ struct CallerEulerWall {
         endpoint.axis = accepted.axis;
         for (int axis = 0; axis < 3; ++axis)
             endpoint.translation[axis] = std::fma(static_cast<real>(dt), accepted.velocity[axis],
-                                                 accepted.translation[axis]);
+                                                  accepted.translation[axis]);
         endpoint.angle = std::fma(static_cast<real>(dt), accepted.angular_speed, accepted.angle);
         candidate = endpoint;
     }
 
     Result<WallMotion> sample(WallTime time) const {
         if (time.elapsed != accepted_time && time.elapsed != candidate_time)
-            return Status{StatusCode::invalid_state, "caller has no staged wall motion at this time"};
+            return Status{StatusCode::invalid_state,
+                          "caller has no staged wall motion at this time"};
         const auto& motion = time.elapsed == accepted_time ? accepted : candidate;
         // The caller needs these rates for its next Euler step, even for a wall-only run.
         if (!std::isfinite(motion.angular_speed) ||
-            !std::all_of(motion.velocity.begin(), motion.velocity.end(), [](real v) { return std::isfinite(v); }))
+            !std::all_of(motion.velocity.begin(), motion.velocity.end(),
+                         [](real v) { return std::isfinite(v); }))
             return Status{StatusCode::numerical_failure, "nonfinite caller Euler rate"};
         return motion;
     }
@@ -2202,7 +2243,8 @@ void check_euler_piston(bool expression) {
             const auto [translation, wall_velocity, wall_acceleration] = piston_signal(time);
             const double epsilon = std::numeric_limits<real>::epsilon();
             // Check the group's endpoint rates even while the wall is outside kernel support.
-            const auto trial_motion = checked(trajectory.motion({0, time}, std::fmod(time, trajectory.period)));
+            const auto trial_motion =
+                checked(trajectory.motion({0, time}, std::fmod(time, trajectory.period)));
             EXPECT_NEAR(trial_motion.velocity[0], wall_velocity, 4 * epsilon);
             EXPECT_NEAR(trial_motion.acceleration[0], wall_acceleration, 4 * epsilon);
             ASSERT_TRUE(simulation.run(dt).ok());
@@ -2216,31 +2258,38 @@ void check_euler_piston(bool expression) {
             const auto& particle = state.rows.front();
             EXPECT_EQ(wall_value.stamp.time.physical_time, time);
             EXPECT_EQ(state.stamp.time.physical_time, time);
-            EXPECT_NEAR(wall_value.position[0], piston_reference_position + euler_translation, 4 * epsilon);
-            maximum_wall_error = std::max(maximum_wall_error,
+            EXPECT_NEAR(wall_value.position[0], piston_reference_position + euler_translation,
+                        4 * epsilon);
+            maximum_wall_error = std::max(
+                maximum_wall_error,
                 std::abs(wall_value.position[0] - (piston_reference_position + translation)));
 
             // Independent one-neighbor M4 continuity and Adami force at the published endpoint.
-            const double separation = static_cast<real>(particle.position[0] - wall_value.position[0]);
+            const double separation =
+                static_cast<real>(particle.position[0] - wall_value.position[0]);
             const double gap = std::max(0., 2 - separation);
             const double gradient = piston_mass * 3 * gap * gap / (4 * std::numbers::pi);
             const double density_rate = gradient * (wall_velocity - particle.velocity[0]);
             const auto rates = WcsphTestAccess::rates(participant);
             ASSERT_EQ(rates[1].size(), 1u);
-            EXPECT_NEAR(rates[1][0], density_rate, 16 * epsilon * std::max(.01, std::abs(density_rate)));
+            EXPECT_NEAR(rates[1][0], density_rate,
+                        16 * epsilon * std::max(.01, std::abs(density_rate)));
             const double fluid_density = particle.density;
             const double c2 = piston_sound_speed * piston_sound_speed;
             const double fluid_pressure = c2 * (fluid_density - 1);
-            const double wall_pressure = fluid_pressure + fluid_density * wall_acceleration * separation;
+            const double wall_pressure =
+                fluid_pressure + fluid_density * wall_acceleration * separation;
             const double wall_density = 1 + wall_pressure / c2;
-            const double acceleration = gradient * (fluid_pressure / (fluid_density * fluid_density)
-                + wall_pressure / (wall_density * wall_density));
+            const double acceleration =
+                gradient * (fluid_pressure / (fluid_density * fluid_density) +
+                            wall_pressure / (wall_density * wall_density));
             EXPECT_NEAR(particle.pressure_acceleration[0], acceleration,
                         32 * epsilon * std::max(.01, std::abs(acceleration)));
         }
         std::ostringstream text;
         text << std::scientific << std::setprecision(16) << maximum_wall_error;
-        ::testing::Test::RecordProperty("max_wall_position_error_" + std::to_string(steps), text.str());
+        ::testing::Test::RecordProperty("max_wall_position_error_" + std::to_string(steps),
+                                        text.str());
         if (previous_wall_error)
             EXPECT_NEAR(previous_wall_error / maximum_wall_error, 2., .05);
         previous_wall_error = maximum_wall_error;
@@ -2262,12 +2311,15 @@ void expect_wall_vector(const std::array<real, 3>& value, const std::array<doubl
 }
 
 TEST(SphCallerEulerWall, ConstantTranslationAndRotationPreserveRigidGeometry) {
-    const Fields empty({}), body({{{2, -1, .5}, 1, 41, 1}, {{3, -1, .5}, 1, 42, 1},
-                                   {{2, 1, .5}, 1, 43, 1}}),
+    const Fields empty({}),
+        body({{{2, -1, .5}, 1, 41, 1}, {{3, -1, .5}, 1, 42, 1}, {{2, 1, .5}, 1, 43, 1}}),
         prescribed({{{5, 0, 0}, 1, 51, 1}});
-    const WallMotion initial{.translation = {-1, .5, .25}, .velocity = {.5, -.25, .125},
-                             .center = {2, -1, .5}, .axis = {0, 0, 1},
-                             .angle = .25, .angular_speed = .75};
+    const WallMotion initial{.translation = {-1, .5, .25},
+                             .velocity = {.5, -.25, .125},
+                             .center = {2, -1, .5},
+                             .axis = {0, 0, 1},
+                             .angle = .25,
+                             .angular_speed = .75};
     CallerEulerWall owner{.accepted = initial};
     auto motion = stationary_motion(.5);
     std::vector<double> sampled;
@@ -2314,7 +2366,8 @@ TEST(SphCallerEulerWall, ConstantTranslationAndRotationPreserveRigidGeometry) {
         expect_wall_vector(center.position, {x, y, z});
         expect_wall_vector(x_arm.position, {x + std::cos(angle), y + std::sin(angle), z});
         expect_wall_vector(y_arm.position, {x - 2 * std::sin(angle), y + 2 * std::cos(angle), z});
-        EXPECT_NEAR(std::hypot(x_arm.position[0] - y_arm.position[0], x_arm.position[1] - y_arm.position[1]),
+        EXPECT_NEAR(std::hypot(x_arm.position[0] - y_arm.position[0],
+                               x_arm.position[1] - y_arm.position[1]),
                     std::sqrt(5.), 16 * std::numeric_limits<real>::epsilon());
         EXPECT_EQ(x_arm.stamp.time.physical_time, 8 + time);
         EXPECT_EQ(checked(participant.read_committed_wall(51)).position[2], time * time);
@@ -2351,8 +2404,10 @@ TEST(SphLeptonWall, LinearVelocityAndAngularSpeedConvergeAtFirstOrder) {
             EXPECT_EQ(previous_x_error / x_error, 2.);
             EXPECT_NEAR(previous_angle_error / angle_error, 2., 2.e-5);
         }
-        ::testing::Test::RecordProperty("translation_error_" + std::to_string(steps), std::to_string(x_error));
-        ::testing::Test::RecordProperty("angle_error_" + std::to_string(steps), std::to_string(angle_error));
+        ::testing::Test::RecordProperty("translation_error_" + std::to_string(steps),
+                                        std::to_string(x_error));
+        ::testing::Test::RecordProperty("angle_error_" + std::to_string(steps),
+                                        std::to_string(angle_error));
         previous_x_error = x_error;
         previous_angle_error = angle_error;
         ASSERT_TRUE(simulation.finalize().ok());
@@ -2372,8 +2427,9 @@ TEST(SphLeptonWall, FailedAdamiEndpointPreservesPoseAndRatesForShorterRetry) {
     const sph::WcsphVerletParameters parameters{{1, 1, 1}, 1};
     sph::WcsphParticipant3D participant(fluid.get(), 32, parameters, velocity, density,
                                         WallGroups{{7, wall_fields(body), motion}});
-    sph::WcsphParticipant3D reference(fluid.get(), 32, parameters, velocity, density,
-                                      WallGroups{{7, wall_fields(body), reference_owner->trajectory(.5)}});
+    sph::WcsphParticipant3D reference(
+        fluid.get(), 32, parameters, velocity, density,
+        WallGroups{{7, wall_fields(body), reference_owner->trajectory(.5)}});
     ASSERT_TRUE(participant.initialize(0).ok());
     ASSERT_TRUE(reference.initialize(0).ok());
     constexpr double first = 1. / 16, large = .25, small = 1. / 64;
@@ -2415,7 +2471,8 @@ TEST(SphLeptonWall, FailedAdamiEndpointPreservesPoseAndRatesForShorterRetry) {
         const auto retry = step(participant, *owner, start, small);
         ASSERT_TRUE(retry.ok()) << retry.message();
         expect_same_rows(committed(participant), committed(reference));
-        EXPECT_EQ(checked(participant.read_committed_wall(41)), checked(reference.read_committed_wall(41)));
+        EXPECT_EQ(checked(participant.read_committed_wall(41)),
+                  checked(reference.read_committed_wall(41)));
         EXPECT_EQ(WcsphTestAccess::rates(participant), WcsphTestAccess::rates(reference));
     }
     ASSERT_TRUE(participant.finalize().ok());
@@ -2448,7 +2505,8 @@ TEST(SphLeptonWallDeathTest, FirstFunctionLookupRecoversFromAllocationFailure) {
                 ASSERT_FALSE(result.ok());
                 if (!host_fault.threw)
                     break;
-                ASSERT_EQ(result.status().code(), StatusCode::resource_exhausted) << result.status().message();
+                ASSERT_EQ(result.status().code(), StatusCode::resource_exhausted)
+                    << result.status().message();
             } catch (const std::bad_alloc&) {
                 // Reporting the parser's syntax error can also allocate.
                 host_fault.active = false;
@@ -2501,7 +2559,8 @@ TEST(SphLeptonWall, MatchesAcceptedPhysicalClockAtLargeOrigin) {
         ASSERT_TRUE(owner->prepare(dt).ok());
         owner->commit();
         const double elapsed = step * dt;
-        EXPECT_EQ(checked(motion({0, elapsed}, elapsed)).translation[0], physical_time - config.initial_time);
+        EXPECT_EQ(checked(motion({0, elapsed}, elapsed)).translation[0],
+                  physical_time - config.initial_time);
         EXPECT_EQ(physical_time - config.initial_time, step);
     }
 }
@@ -2542,7 +2601,8 @@ TEST(SphVerlet, MovingWallsSampleTranslationAndRotationAtGroupPhase) {
     translation.initial_phase = translation_offset;
     translation.motion = [](WallTime, double phase) -> Result<WallMotion> {
         WallMotion motion;
-        motion.translation = {static_cast<real>(.5 * phase * phase), static_cast<real>(-.25 * phase), 0};
+        motion.translation = {static_cast<real>(.5 * phase * phase),
+                              static_cast<real>(-.25 * phase), 0};
         motion.velocity = {static_cast<real>(phase), -.25, 0};
         motion.acceleration = {1, 0, 0};
         return motion;
@@ -2580,13 +2640,15 @@ TEST(SphVerlet, MovingWallsSampleTranslationAndRotationAtGroupPhase) {
         expect_wall_vector(committed_right.position, rotation_position);
 
         const std::array<real, 3> reference{1, 0, 0};
-        wall::SampledWallMotion3D spin(checked(rotation.motion({rotation_offset, elapsed}, rotation_phase)),
-                                       wall::WallMotionUse3D::full);
+        wall::SampledWallMotion3D spin(
+            checked(rotation.motion({rotation_offset, elapsed}, rotation_phase)),
+            wall::WallMotionUse3D::full);
         const auto v = spin.velocity(reference);
         ASSERT_TRUE(v);
         expect_wall_vector(*v, {-angular_speed * y, angular_speed * x, 0});
-        expect_wall_vector(spin.acceleration(reference), {-y - angular_speed * angular_speed * x,
-                                                           x - angular_speed * angular_speed * y, 0});
+        expect_wall_vector(
+            spin.acceleration(reference),
+            {-y - angular_speed * angular_speed * x, x - angular_speed * angular_speed * y, 0});
         EXPECT_EQ(committed_left.phase, translation_phase);
         EXPECT_EQ(committed_right.phase, rotation_phase);
         EXPECT_EQ(committed_left.mass, 2);
@@ -2631,7 +2693,7 @@ TEST(SphVerlet, MovingWallRejectsInvalidGroupsAndSamples) {
     rejects({{1, wall_fields(wall_a), invalid}});
     std::size_t samples = 0;
     for (const double limit : {0., -.25, std::numeric_limits<double>::infinity(),
-                              std::numeric_limits<double>::quiet_NaN()}) {
+                               std::numeric_limits<double>::quiet_NaN()}) {
         SCOPED_TRACE(limit);
         auto invalid_limit = stationary_motion(limit);
         invalid_limit.motion = [&](WallTime, double) -> Result<WallMotion> {
@@ -2691,13 +2753,14 @@ TEST(SphVerlet, UnusedMovingWallKinematicsDoNotRejectTheStep) {
             WallMotion m;
             // The wall enters support on the second endpoint. Until then neither
             // continuity nor Adami consumes this particle's velocity or acceleration.
-            m.translation[0] = initialized && time.elapsed == 0 ? nan : (time.elapsed == .25 ? -.5 : 0.);
+            m.translation[0] =
+                initialized && time.elapsed == 0 ? nan : (time.elapsed == .25 ? -.5 : 0.);
             m.velocity[0] = invalid_velocity || !initialized ? nan : 0.;
             m.acceleration[0] = invalid_velocity ? 0. : nan;
             return m;
         };
-        sph::WcsphParticipant3D participant(fluid.get(), 16, {{1, .5, 1}, 1},
-            velocity, fluid.mass, WallGroups{{1, wall_fields(boundary), trajectory}});
+        sph::WcsphParticipant3D participant(fluid.get(), 16, {{1, .5, 1}, 1}, velocity, fluid.mass,
+                                            WallGroups{{1, wall_fields(boundary), trajectory}});
         Simulation simulation(participant);
         ASSERT_TRUE(simulation.initialize().ok());
         initialized = true;
@@ -2712,8 +2775,7 @@ TEST(SphVerlet, UnusedMovingWallKinematicsDoNotRejectTheStep) {
         EXPECT_EQ(simulation.time().accepted_steps, 1u);
         EXPECT_TRUE(simulation.finalize().ok());
     };
-    for (bool invalid_velocity : {false, true})
-        ASSERT_NO_FATAL_FAILURE(run(invalid_velocity));
+    for (bool invalid_velocity : {false, true}) ASSERT_NO_FATAL_FAILURE(run(invalid_velocity));
 }
 
 TEST(SphVerlet, MovingWallPositionFailurePreservesTheLastGridAndClock) {
@@ -2760,8 +2822,9 @@ TEST(SphVerlet, MotionUsesRotationGeometryOnlyWhenRotating) {
     wall::SampledWallMotion3D bad_axis(motion, wall::WallMotionUse3D::full);
     EXPECT_FALSE(bad_axis.velocity(reference));
 
-    for (const real z : {real{0}, std::numeric_limits<real>::infinity(), std::numeric_limits<real>::quiet_NaN(),
-                         std::numeric_limits<real>::max(), std::numeric_limits<real>::denorm_min()}) {
+    for (const real z :
+         {real{0}, std::numeric_limits<real>::infinity(), std::numeric_limits<real>::quiet_NaN(),
+          std::numeric_limits<real>::max(), std::numeric_limits<real>::denorm_min()}) {
         WallMotion rotation;
         rotation.axis = {0, 0, z};
         rotation.angular_speed = 1;
@@ -2845,8 +2908,8 @@ TEST(SphVerlet, MovingWallLimitsComposeAndUseNextEndpointBound) {
     density(0) = 1;
     const sph::WcsphVerletParameters parameters{{1, .25, 1}, 1};
     constexpr double acoustic = 2;
-    for (const auto limits : std::array{std::array{.125, .25}, std::array{.25, .125},
-                                       std::array{3., 4.}}) {
+    for (const auto limits :
+         std::array{std::array{.125, .25}, std::array{.25, .125}, std::array{3., 4.}}) {
         const WallGroups groups{{5, wall_fields(left), stationary_motion(limits[0])},
                                 {7, wall_fields(right), stationary_motion(limits[1])}};
         const auto maximum = std::min({acoustic, limits[0], limits[1]});
@@ -2922,7 +2985,8 @@ TEST(SphVerlet, MovingWallOnlyPublishesCrossingAndGroupPhases) {
     Simulation simulation(participant, 3);
     ASSERT_TRUE(simulation.initialize().ok());
     const auto initial = WcsphTestAccess::stamp(participant);
-    const auto check = [&](double elapsed, std::size_t steps, double maximum_step, std::size_t layout_changes) {
+    const auto check = [&](double elapsed, std::size_t steps, double maximum_step,
+                           std::size_t layout_changes) {
         expect_metadata(participant, simulation, 3 + elapsed, steps, maximum_step);
         const auto state = committed(participant);
         EXPECT_TRUE(state.rows.empty());
@@ -2981,15 +3045,15 @@ MixedBoundaryState mixed_boundary_at(const std::vector<Particle>& fixed,
     for (auto particle : moving) {
         particle.position[0] = static_cast<real>(particle.position[0] + time * (.75 + time / 16));
         result.walls.push_back(particle);
-        result.velocity.emplace(
-            particle.id, std::array<real, 3>{static_cast<real>(.75 + time / 8), 0, 0});
+        result.velocity.emplace(particle.id,
+                                std::array<real, 3>{static_cast<real>(.75 + time / 8), 0, 0});
         result.acceleration.emplace(particle.id, .125);
     }
     return result;
 }
 
 FixedWallForce mixed_boundary_force(const Trajectory& state, const MixedBoundaryState& boundary,
-                                   double gravity) {
+                                    double gravity) {
     constexpr double c2 = .25;
     const auto force_coefficient = [](real p, real rho) { return double(p) / (double(rho) * rho); };
     std::map<std::uint64_t, double> coefficient;
@@ -3003,14 +3067,16 @@ FixedWallForce mixed_boundary_force(const Trajectory& state, const MixedBoundary
     for (const auto& particle : boundary.walls) {
         long double weighted_pressure{}, weights{};
         for (const auto& fluid : state.particles) {
-            const long double delta = static_cast<long double>(particle.position[0]) - fluid.position[0];
+            const long double delta =
+                static_cast<long double>(particle.position[0]) - fluid.position[0];
             const auto distance = std::abs(delta);
             if (distance >= 2)
                 continue;
-            const long double w = std::pow(2 - distance, 3) -
-                                  4 * std::pow(std::max(1 - distance, 0.L), 3);
+            const long double w =
+                std::pow(2 - distance, 3) - 4 * std::pow(std::max(1 - distance, 0.L), 3);
             const auto head = (gravity - boundary.acceleration.at(particle.id)) * delta;
-            weighted_pressure += w * (result.pressure.at(fluid.id) + state.density.at(fluid.id) * head);
+            weighted_pressure +=
+                w * (result.pressure.at(fluid.id) + state.density.at(fluid.id) * head);
             weights += w;
         }
         if (weights > 0) {
@@ -3029,8 +3095,8 @@ FixedWallForce mixed_boundary_force(const Trajectory& state, const MixedBoundary
             if (r == 0 || r >= 2)
                 continue;
             const long double radial = r < 1 ? 3 - 2.25L * r : .75L * (2 - r) * (2 - r) / r;
-            force += (coefficient.at(p.id) + coefficient.at(neighbor.id)) * neighbor.mass *
-                     radial * d / std::acos(-1.L);
+            force += (coefficient.at(p.id) + coefficient.at(neighbor.id)) * neighbor.mass * radial *
+                     d / std::acos(-1.L);
         }
         result.acceleration.emplace(p.id, static_cast<real>(force));
     }
@@ -3040,14 +3106,19 @@ FixedWallForce mixed_boundary_force(const Trajectory& state, const MixedBoundary
 FixedWallStep mixed_boundary_step(const Trajectory& state, const MixedBoundaryState& before,
                                   const MixedBoundaryState& after, double gravity, double dt) {
     return wall_reference_step(state, mixed_boundary_force(state, before, gravity).acceleration,
-                               gravity, dt, before.walls, before.velocity, after.walls, after.velocity);
+                               gravity, dt, before.walls, before.velocity, after.walls,
+                               after.velocity);
 }
 
-std::vector<Particle> mixed_boundary_order(const Trajectory& stage, const MixedBoundaryState& boundary) {
+std::vector<Particle> mixed_boundary_order(const Trajectory& stage,
+                                           const MixedBoundaryState& boundary) {
     auto result = stage.particles;
     result.insert(result.end(), boundary.walls.begin(), boundary.walls.end());
-    const auto key = [](const Particle& p) { return std::pair{std::floor(double(p.position[0]) / 2), p.id}; };
-    std::sort(result.begin(), result.end(), [&](const auto& a, const auto& b) { return key(a) < key(b); });
+    const auto key = [](const Particle& p) {
+        return std::pair{std::floor(double(p.position[0]) / 2), p.id};
+    };
+    std::sort(result.begin(), result.end(),
+              [&](const auto& a, const auto& b) { return key(a) < key(b); });
     return result;
 }
 
@@ -3106,9 +3177,9 @@ void expect_mixed_rows(const CommittedSample& actual, const Trajectory& fluid,
 TEST(SphVerlet, MovingWallGroupsPreserveIdentityAcrossPermutations) {
     constexpr double dt = .25, gravity = .03125;
     const sph::WcsphVerletParameters parameters{{1, .5, 1}, 1, {gravity, 0, 0}};
-    const Trajectory initial{
-        {{{2.375, 0, 0}, 1.25, 11, 0}, {{1.625, 0, 0}, .875, 41, 0}},
-        {{11, {-.125, 0, 0}}, {41, {.25, 0, 0}}}, {{11, 1.5}, {41, 1.25}}};
+    const Trajectory initial{{{{2.375, 0, 0}, 1.25, 11, 0}, {{1.625, 0, 0}, .875, 41, 0}},
+                             {{11, {-.125, 0, 0}}, {41, {.25, 0, 0}}},
+                             {{11, 1.5}, {41, 1.25}}};
     const std::vector<Particle> fixed{{{.5, 0, 0}, 1.125, 25, 1}, {{3.25, 0, 0}, 1.5, 95, 1}};
     const std::vector<Particle> moving{{{1.875, 0, 0}, 1.75, 70, 1}, {{2.625, 0, 0}, 2.25, 80, 1}};
     const auto reversed = [](std::vector<Particle> particles) {
@@ -3140,8 +3211,9 @@ TEST(SphVerlet, MovingWallGroupsPreserveIdentityAcrossPermutations) {
                                      {4, wall_fields(fixed_reversed), std::nullopt}};
     sph::WcsphParticipant3D participant(fluid.get(), 64, parameters, input_velocity(initial),
                                         density(initial), groups);
-    sph::WcsphParticipant3D permuted(fluid_reversed.get(), 64, parameters, input_velocity(second_initial),
-                                     density(second_initial), reversed_groups);
+    sph::WcsphParticipant3D permuted(fluid_reversed.get(), 64, parameters,
+                                     input_velocity(second_initial), density(second_initial),
+                                     reversed_groups);
     Simulation simulation(participant), permuted_sim(permuted);
     ASSERT_TRUE(simulation.initialize().ok());
     ASSERT_TRUE(permuted_sim.initialize().ok());
@@ -3217,7 +3289,7 @@ TEST(SphVerlet, MovingWallFiniteDomainRejectsOversizedStepBeforeCallback) {
         return WallMotion{};
     };
     sph::WcsphParticipant3D participant(fluid.get(), 1, {{1, .25, 1}, .5}, {}, {},
-                                       WallGroups{{1, wall_fields(particles), trajectory}});
+                                        WallGroups{{1, wall_fields(particles), trajectory}});
     Simulation simulation(participant);
     ASSERT_TRUE(simulation.initialize().ok());
     ASSERT_EQ(calls.size(), 1u);
@@ -3231,10 +3303,12 @@ TEST(SphVerlet, MovingWallFiniteDomainRejectsOversizedStepBeforeCallback) {
 
 TEST(SphVerlet, MovingWallPeriodicPhaseNormalizesOrdinaryTimes) {
     const Fields fluid({}), particles({{{.25, 0, 0}, 1, 70, 1}});
-    struct Case { double initial, elapsed, period, expected; };
-    for (const auto [initial, elapsed, period, expected] : {
-             Case{0, 0, 1, 0}, Case{-2, 0, 1, 0}, Case{-2.25, 0, 1, .75},
-             Case{-.25, .5, 1, .25}, Case{1.25, 0, .5, .25}, Case{-2.25, 0, 2, 1.75}}) {
+    struct Case {
+        double initial, elapsed, period, expected;
+    };
+    for (const auto [initial, elapsed, period, expected] :
+         {Case{0, 0, 1, 0}, Case{-2, 0, 1, 0}, Case{-2.25, 0, 1, .75}, Case{-.25, .5, 1, .25},
+          Case{1.25, 0, .5, .25}, Case{-2.25, 0, 2, 1.75}}) {
         SCOPED_TRACE(initial);
         double sampled = -1;
         auto trajectory = stationary_motion(1);
@@ -3245,7 +3319,7 @@ TEST(SphVerlet, MovingWallPeriodicPhaseNormalizesOrdinaryTimes) {
             return WallMotion{};
         };
         sph::WcsphParticipant3D participant(fluid.get(), 1, {{1, 1, 1}, 1}, {}, {},
-                                           WallGroups{{1, wall_fields(particles), trajectory}});
+                                            WallGroups{{1, wall_fields(particles), trajectory}});
         Simulation simulation(participant);
         ASSERT_TRUE(simulation.initialize().ok());
         if (elapsed > 0)
@@ -3281,7 +3355,7 @@ TEST(SphVerlet, MovingWallPeriodicFoldAndThrowingCallbackPreserveLastStep) {
             return sample;
         };
         sph::WcsphParticipant3D participant(fluid.get(), 1, {{1, .25, 1}, .5}, {}, {},
-                                           WallGroups{{1, wall_fields(particles), trajectory}});
+                                            WallGroups{{1, wall_fields(particles), trajectory}});
         active = &participant;
         Simulation simulation(participant);
         ASSERT_TRUE(simulation.initialize().ok());
@@ -3291,8 +3365,9 @@ TEST(SphVerlet, MovingWallPeriodicFoldAndThrowingCallbackPreserveLastStep) {
         const auto status = simulation.run(.5, 3);
         EXPECT_EQ(status.code(), allocation_failure ? StatusCode::resource_exhausted
                                                     : StatusCode::execution_failure);
-        EXPECT_EQ(status.message(), allocation_failure ? "WCSPH trajectory callback allocation failed"
-                                                      : "WCSPH trajectory callback failed");
+        EXPECT_EQ(status.message(), allocation_failure
+                                        ? "WCSPH trajectory callback allocation failed"
+                                        : "WCSPH trajectory callback failed");
         EXPECT_EQ(simulation.time().accepted_steps, 1u);
         EXPECT_EQ(simulation.time().accepted_time, .5);
         const auto published = checked(participant.read_committed_wall(70));
@@ -3348,7 +3423,8 @@ TEST(SphVerlet, MovingWallRejectsReentrantSimulationMutation) {
             ASSERT_TRUE(result.ok()) << result.message();
             EXPECT_EQ(simulation.time().accepted_time, dt);
             EXPECT_EQ(simulation.time().accepted_steps, 1u);
-            EXPECT_EQ(checked(participant.read_committed_wall(70)).position[0], initial.position[0] + dt);
+            EXPECT_EQ(checked(participant.read_committed_wall(70)).position[0],
+                      initial.position[0] + dt);
         }
         EXPECT_TRUE(simulation.finalize().ok());
         EXPECT_EQ(participant.resource_usage().controlled_bytes, 0u);
@@ -3373,7 +3449,8 @@ TEST(SphVerlet, MovingWallTrajectoryStorageIsAdmittedBeforeCapture) {
     const auto make = [&](const TrajectoryInput& trajectory,
                           sph::WcsphParticipant3D::ResourceLimits limits = {}) {
         return sph::WcsphParticipant3D(empty.get(), 1, parameters, {}, {},
-            WallGroups{{81, wall_fields(moving_wall), trajectory}}, ParticipantId{1}, limits);
+                                       WallGroups{{81, wall_fields(moving_wall), trajectory}},
+                                       ParticipantId{1}, limits);
     };
     auto baseline = make(compact);
     ASSERT_TRUE(baseline.initialize(0).ok());
@@ -3395,4 +3472,4 @@ TEST(SphVerlet, MovingWallTrajectoryStorageIsAdmittedBeforeCapture) {
     EXPECT_TRUE(refused.finalize().ok());
 }
 
-} // namespace
+}  // namespace

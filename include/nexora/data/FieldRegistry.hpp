@@ -4,7 +4,7 @@
 #include <utility>
 namespace nexora {
 class FieldRegistry {
-  public:
+   public:
     Status add(FieldDescriptor field) {
         auto valid = field.validate();
         if (!valid.ok())
@@ -22,7 +22,7 @@ class FieldRegistry {
         return fields_.size();
     }
 
-  private:
+   private:
     std::unordered_map<FieldId, FieldDescriptor> fields_;
 };
-} // namespace nexora
+}  // namespace nexora

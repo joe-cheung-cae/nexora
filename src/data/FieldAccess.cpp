@@ -1,5 +1,3 @@
-#include "FieldIssuer.hpp"
-
 #include <algorithm>
 #include <iterator>
 #include <limits>
@@ -8,6 +6,8 @@
 #include <new>
 #include <set>
 #include <vector>
+
+#include "FieldIssuer.hpp"
 
 namespace nexora::detail {
 namespace {
@@ -25,7 +25,7 @@ AllocationClaims& claims() {
     static AllocationClaims registry;
     return registry;
 }
-} // namespace
+}  // namespace
 
 struct FieldAuthority {
     FieldAuthority(const AllocationTracker& tracker, const AllocationRecord& record, bool writable)
@@ -117,8 +117,8 @@ Result<FieldIssuer> FieldIssuer::claim(const AllocationTracker& tracker, FieldSt
     const auto* record = tracker.get_record<void>();
     if (!record)
         return Status{StatusCode::unsupported, "field access requires a tracked Kokkos allocation"};
-    auto authority = std::make_shared<FieldAuthority>(tracker, *record,
-                                                      mutable_storage && !stamp.accepted);
+    auto authority =
+        std::make_shared<FieldAuthority>(tracker, *record, mutable_storage && !stamp.accepted);
     if (!authority->allocation.get_record<void>())
         return Status{StatusCode::unsupported, "Kokkos allocation tracking is disabled"};
     return register_authority(std::move(authority), stamp);
@@ -146,8 +146,9 @@ Result<FieldIssuer> FieldIssuer::register_authority(std::shared_ptr<FieldAuthori
             return Status{StatusCode::resource_exhausted, "field incarnation exhausted"};
         const auto address = authority->address();
         const auto next = registry.active.lower_bound(address);
-        const bool overlaps_next = next != registry.active.end() &&
-                                   (next->first == address || next->first - address < authority->bytes);
+        const bool overlaps_next =
+            next != registry.active.end() &&
+            (next->first == address || next->first - address < authority->bytes);
         bool overlaps_previous = false;
         if (next != registry.active.begin()) {
             const auto previous = std::prev(next);
@@ -193,16 +194,15 @@ Status FieldIssuer::acquire_group(std::span<GroupMember> members,
                                   std::span<std::shared_ptr<FieldGrant>> grants) {
     if (auto valid = check_runtime(); !valid.ok())
         return valid;
-    for (std::size_t index = 0; index < members.size(); ++index)
-        members[index].index = index;
-    std::ranges::sort(members, {}, [](const GroupMember& member) {
-        return member.authority->incarnation;
-    });
+    for (std::size_t index = 0; index < members.size(); ++index) members[index].index = index;
+    std::ranges::sort(members, {},
+                      [](const GroupMember& member) { return member.authority->incarnation; });
     for (std::size_t index = 1; index < members.size(); ++index) {
         const auto& previous = members[index - 1];
         const auto& current = members[index];
         if (previous.authority == current.authority && previous.access != current.access)
-            return {StatusCode::invalid_argument, "one allocation has conflicting group access modes"};
+            return {StatusCode::invalid_argument,
+                    "one allocation has conflicting group access modes"};
     }
 
     try {
@@ -216,14 +216,12 @@ Status FieldIssuer::acquire_group(std::span<GroupMember> members,
 
         std::vector<std::unique_lock<std::mutex>> locks;
         locks.reserve(distinct.size());
-        for (const auto& grant : distinct)
-            locks.emplace_back(grant->authority->mutex);
+        for (const auto& grant : distinct) locks.emplace_back(grant->authority->mutex);
         for (const auto& grant : distinct) {
             if (auto valid = grant->validate(); !valid.ok())
                 return valid;
         }
-        for (const auto& grant : distinct)
-            grant->activate();
+        for (const auto& grant : distinct) grant->activate();
         return {};
     } catch (const std::bad_alloc&) {
         return {StatusCode::resource_exhausted, "cannot prepare field grants"};
@@ -237,14 +235,17 @@ Result<FieldIssuer::StorageRange> FieldIssuer::validate_stamp_and_storage(
         return Status{StatusCode::invalid_state, "field issuer has no allocation"};
     // This equality also authenticates time against the validated owned stamp.
     if (expected != stamp_)
-        return Status{StatusCode::invalid_state, "field stamp is stale or does not match the binding"};
+        return Status{StatusCode::invalid_state,
+                      "field stamp is stale or does not match the binding"};
 
     const bool external = static_cast<bool>(authority_->owner);
     if (external) {
         if (ownership != FieldOwnership::external)
-            return Status{StatusCode::invalid_argument, "field ownership does not match its allocation"};
+            return Status{StatusCode::invalid_argument,
+                          "field ownership does not match its allocation"};
         if (!unmanaged)
-            return Status{StatusCode::invalid_argument, "external field requires an unmanaged View"};
+            return Status{StatusCode::invalid_argument,
+                          "external field requires an unmanaged View"};
     } else {
         if (ownership == FieldOwnership::external || !record)
             return Status{StatusCode::unsupported, "untracked storage requires an external owner"};
@@ -256,13 +257,13 @@ Result<FieldIssuer::StorageRange> FieldIssuer::validate_stamp_and_storage(
 
 Status FieldIssuer::validate_shape(std::span<const std::size_t> strides,
                                    std::span<const FieldAxis> shape, std::size_t components,
-                                   std::size_t scalar_bytes, std::size_t alignment, const void* view_data,
-                                   const void* allocation_data, std::size_t allocation_bytes) {
+                                   std::size_t scalar_bytes, std::size_t alignment,
+                                   const void* view_data, const void* allocation_data,
+                                   std::size_t allocation_bytes) {
     constexpr auto max_size = std::numeric_limits<std::size_t>::max();
     constexpr auto max_entities = std::numeric_limits<LocalIndex>::max();
-    const bool empty = std::ranges::any_of(shape, [](const FieldAxis& axis) {
-        return !axis.component && axis.extent == 0;
-    });
+    const bool empty = std::ranges::any_of(
+        shape, [](const FieldAxis& axis) { return !axis.component && axis.extent == 0; });
     std::size_t component_count = 1;
     std::size_t entity_count = 1;
     for (const auto& axis : shape) {
@@ -272,7 +273,8 @@ Status FieldIssuer::validate_shape(std::span<const std::size_t> strides,
             component_count *= axis.extent;
         } else if (!empty) {
             if (entity_count > max_entities / axis.extent)
-                return {StatusCode::invalid_argument, "field entity count exceeds LocalIndex capacity"};
+                return {StatusCode::invalid_argument,
+                        "field entity count exceeds LocalIndex capacity"};
             entity_count *= axis.extent;
         }
     }
@@ -304,7 +306,7 @@ Status FieldIssuer::validate_shape(std::span<const std::size_t> strides,
         return {StatusCode::invalid_argument, "field view exceeds its allocation"};
     return {};
 }
-} // namespace nexora::detail
+}  // namespace nexora::detail
 
 namespace nexora {
 ReadLease::ReadLease(std::shared_ptr<detail::FieldGrant> grant) noexcept
@@ -318,4 +320,4 @@ WriteLease::WriteLease(std::shared_ptr<detail::FieldGrant> grant) noexcept
 
 WriteLease& WriteLease::operator=(WriteLease&&) noexcept = default;
 WriteLease::~WriteLease() = default;
-} // namespace nexora
+}  // namespace nexora

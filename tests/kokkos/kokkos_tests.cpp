@@ -1,7 +1,8 @@
-#include "view_probe.hpp"
-
 #include <gtest/gtest.h>
+
 #include <sstream>
+
+#include "view_probe.hpp"
 
 TEST(KokkosViews, ValidatesManagedViewsAndStridedSubviews) {
     std::ostringstream errors;

@@ -1,10 +1,9 @@
 #pragma once
 
+#include <cmath>
 #include <nexora/core/Status.hpp>
 #include <nexora/participant/Port.hpp>
 #include <nexora/participant/TimeConstraint.hpp>
-
-#include <cmath>
 #include <vector>
 
 namespace nexora {
@@ -16,7 +15,7 @@ namespace nexora {
  * lifecycle methods and return a failure status.
  */
 class ParticipantIF {
-  public:
+   public:
     virtual ~ParticipantIF() = default;
     virtual ParticipantId id() const noexcept = 0;
     virtual std::vector<PortDescriptor> ports() const = 0;
@@ -48,7 +47,8 @@ class ParticipantIF {
             return status;
         if (!std::isfinite(interval.end) || !(interval.end > interval.begin) ||
             interval.end != interval.begin + interval.duration()) {
-            return {StatusCode::invalid_argument, "step does not produce a finite advancing endpoint"};
+            return {StatusCode::invalid_argument,
+                    "step does not produce a finite advancing endpoint"};
         }
         return do_step(interval);
     }
@@ -59,7 +59,7 @@ class ParticipantIF {
      */
     virtual Status finalize() = 0;
 
-  protected:
+   protected:
     /** @brief Implement the synchronous advance for an admitted interval.
      *
      * On success, publish the complete requested step and the next state's time
@@ -72,11 +72,13 @@ class ParticipantIF {
      */
     virtual Status do_step(const TimeInterval& interval) = 0;
 
-  private:
+   private:
     friend class Simulation;
     // Simulation has checked the clock. Existing participants can keep their
     // ordinary initialize override; built-in implementations share its body.
-    virtual Status initialize_at_finite_time(double time) { return initialize(time); }
+    virtual Status initialize_at_finite_time(double time) {
+        return initialize(time);
+    }
 };
 
-} // namespace nexora
+}  // namespace nexora

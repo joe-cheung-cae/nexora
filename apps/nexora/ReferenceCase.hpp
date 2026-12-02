@@ -19,4 +19,4 @@ struct ReferenceCase {
 
 // Metadata-only preflight: no Kokkos initialization or numerical allocations.
 Result<ReferenceCase> load_reference_case(const std::filesystem::path& path);
-} // namespace nexora::cli
+}  // namespace nexora::cli

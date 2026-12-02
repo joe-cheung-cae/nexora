@@ -1,7 +1,6 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
-#include "structure_fixture.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <iomanip>
@@ -10,6 +9,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "structure_fixture.hpp"
 
 // A test-only observer for the exact locked Serial profile. No allocator,
 // execution wrapper, or accounting is introduced in production code.
@@ -48,10 +49,17 @@ struct Observer {
 };
 Observer observed;
 // Never let an instrumentation exception cross a Kokkos callback boundary.
-template<class F> void callback(F&& f) noexcept {
-    try { f(); } catch (...) { observed.failed = true; }
+template <class F>
+void callback(F&& f) noexcept {
+    try {
+        f();
+    } catch (...) {
+        observed.failed = true;
+    }
 }
-bool packed(std::string_view label) { return label.starts_with("transport."); }
+bool packed(std::string_view label) {
+    return label.starts_with("transport.");
+}
 void allocate(Space space, const char* label, const void* pointer, std::uint64_t bytes) {
     callback([&] {
         const auto id = ++observed.next_id;
@@ -64,7 +72,8 @@ void allocate(Space space, const char* label, const void* pointer, std::uint64_t
             observed.peak_bytes = observed.live_bytes;
             observed.peak_phase = observed.phase;
         }
-        if (packed(label)) observed.packed_live += bytes;
+        if (packed(label))
+            observed.packed_live += bytes;
         observed.packed_peak = std::max(observed.packed_peak, observed.packed_live);
         observed.event("allocate", label, bytes, id, {}, space.name);
     });
@@ -82,14 +91,16 @@ void deallocate(Space space, const char* label, const void* pointer, std::uint64
         ++observed.deallocated;
         observed.deallocated_bytes += bytes;
         observed.live_bytes -= bytes;
-        if (packed(label)) observed.packed_live -= bytes;
+        if (packed(label))
+            observed.packed_live -= bytes;
         observed.event("deallocate", label, bytes, id, {}, space.name);
     });
 }
 void begin_copy(Space destination, const char* label, const void*, Space source,
                 const char* source_label, const void*, std::uint64_t bytes) {
     callback([&] {
-        if (observed.copy_active) observed.failed = true;
+        if (observed.copy_active)
+            observed.failed = true;
         observed.copy_active = true;
         ++observed.copies;
         observed.copy_bytes += bytes;
@@ -98,16 +109,18 @@ void begin_copy(Space destination, const char* label, const void*, Space source,
     });
 }
 void end_copy() {
-    if (!observed.copy_active) observed.failed = true;
+    if (!observed.copy_active)
+        observed.failed = true;
     observed.copy_active = false;
     ++observed.copy_ends;
 }
 bool explicit_fence(std::string_view name) {
     constexpr std::array names{
         "structure initial state ready", "transport stable IDs ready for validation",
-        "transport payload ready", "entity matching source ready",
-        "reordered CSR ready", "structure reordered fields ready",
-        "entity order source ready", "entity order snapshot ready", "entity order clone ready", "transport receive ready",
+        "transport payload ready",       "entity matching source ready",
+        "reordered CSR ready",           "structure reordered fields ready",
+        "entity order source ready",     "entity order snapshot ready",
+        "entity order clone ready",      "transport receive ready",
         "structure value commit ready"};
     return std::find(names.begin(), names.end(), name) != names.end();
 }
@@ -119,13 +132,16 @@ void begin_fence(const char* name, std::uint32_t, std::uint64_t* id) {
         // Unknown labels fail instead of silently attributing a new call site.
         if (!explicit_call && !std::string_view(name).starts_with("Kokkos::"))
             observed.failed = true;
-        if (explicit_call) ++observed.explicit_fences;
-        else ++observed.internal_fences;
+        if (explicit_call)
+            ++observed.explicit_fences;
+        else
+            ++observed.internal_fences;
         observed.event(explicit_call ? "explicit_fence" : "kokkos_internal_fence", name);
     });
 }
 void end_fence(std::uint64_t id) {
-    if (observed.open_fences.erase(id) != 1) observed.failed = true;
+    if (observed.open_fences.erase(id) != 1)
+        observed.failed = true;
     ++observed.fence_ends;
 }
 void begin_kernel(const char* name, std::uint32_t, std::uint64_t* id) {
@@ -137,10 +153,13 @@ void begin_kernel(const char* name, std::uint32_t, std::uint64_t* id) {
     });
 }
 void end_kernel(std::uint64_t id) {
-    if (observed.open_kernels.erase(id) != 1) observed.failed = true;
+    if (observed.open_kernels.erase(id) != 1)
+        observed.failed = true;
     ++observed.kernel_ends;
 }
-void finalize() { ++observed.finalizations; }
+void finalize() {
+    ++observed.finalizations;
+}
 void settings(std::uint32_t, Kokkos::Tools::Experimental::ToolSettings* value) {
     // Observation must not request extra profiling fences around kernels.
     value->requires_global_fencing = false;
@@ -202,43 +221,56 @@ void run(const Kokkos::Serial& exec) {
 }
 void print_report() {
     const auto& o = observed;
-    std::cout << "{\"schema_version\":1,\"fixture\":\"structure_reorder_irregular\","
-              << "\"precision\":" << std::quoted(sizeof(real) == 4 ? "float" : "double")
-              << ",\"kokkos_version\":" << KOKKOS_VERSION
-              << ",\"numerical_validation\":\"passed\",\"resource_budget\":{\"applicable\":false,"
-              << "\"reason\":\"The measured StructureState path has no ResourceBudget\"},"
-              << "\"counts\":{\"allocations\":" << o.allocated << ",\"deallocations\":" << o.deallocated
-              << ",\"deep_copy_calls\":" << o.copies << ",\"deep_copy_bytes\":" << o.copy_bytes
-              << ",\"deep_copy_ends\":" << o.copy_ends << ",\"explicit_fences\":" << o.explicit_fences
-              << ",\"kokkos_internal_fences\":" << o.internal_fences << ",\"fence_ends\":" << o.fence_ends
-              << ",\"parallel_for_calls\":" << o.kernels << ",\"parallel_for_ends\":" << o.kernel_ends
-              << ",\"finalize_callbacks\":" << o.finalizations << "},"
-              << "\"bytes\":{\"allocated_payload\":" << o.allocated_bytes
-              << ",\"deallocated_payload\":" << o.deallocated_bytes
-              << ",\"peak_live_payload\":" << o.peak_bytes << ",\"peak_phase\":" << std::quoted(o.peak_phase)
-              << ",\"peak_live_transport_payload\":" << o.packed_peak << ",\"final_live_payload\":" << o.live_bytes << "},"
-              << "\"interpretation\":{\"allocation_bytes\":\"Callback-reported HostSpace View bytes include 8-byte span rounding. Allocation and free callbacks are paired by address.\","
-              << "\"deep_copy_bytes\":\"API-reported destination bytes include scalar fill. Gather, pack, unpack and host-loop traffic are excluded.\","
-              << "\"fences\":\"Counts describe observed fence begin/end events. The profiler requests no additional global fences.\","
-              << "\"in_flight\":\"Serial is synchronous. Live View bytes include retained snapshots, candidates, temporaries and packed consumer payload.\","
-              << "\"excluded\":\"STL/config/observer storage, allocation headers and allocator overhead, RSS, host-loop traffic, kernel memory traffic and physical device transfers\"},"
-              << "\"events\":[";
+    std::cout
+        << "{\"schema_version\":1,\"fixture\":\"structure_reorder_irregular\","
+        << "\"precision\":" << std::quoted(sizeof(real) == 4 ? "float" : "double")
+        << ",\"kokkos_version\":" << KOKKOS_VERSION
+        << ",\"numerical_validation\":\"passed\",\"resource_budget\":{\"applicable\":false,"
+        << "\"reason\":\"The measured StructureState path has no ResourceBudget\"},"
+        << "\"counts\":{\"allocations\":" << o.allocated << ",\"deallocations\":" << o.deallocated
+        << ",\"deep_copy_calls\":" << o.copies << ",\"deep_copy_bytes\":" << o.copy_bytes
+        << ",\"deep_copy_ends\":" << o.copy_ends << ",\"explicit_fences\":" << o.explicit_fences
+        << ",\"kokkos_internal_fences\":" << o.internal_fences << ",\"fence_ends\":" << o.fence_ends
+        << ",\"parallel_for_calls\":" << o.kernels << ",\"parallel_for_ends\":" << o.kernel_ends
+        << ",\"finalize_callbacks\":" << o.finalizations << "},"
+        << "\"bytes\":{\"allocated_payload\":" << o.allocated_bytes
+        << ",\"deallocated_payload\":" << o.deallocated_bytes
+        << ",\"peak_live_payload\":" << o.peak_bytes
+        << ",\"peak_phase\":" << std::quoted(o.peak_phase)
+        << ",\"peak_live_transport_payload\":" << o.packed_peak
+        << ",\"final_live_payload\":" << o.live_bytes << "},"
+        << "\"interpretation\":{\"allocation_bytes\":\"Callback-reported HostSpace View bytes "
+           "include 8-byte span rounding. Allocation and free callbacks are paired by address.\","
+        << "\"deep_copy_bytes\":\"API-reported destination bytes include scalar fill. Gather, "
+           "pack, unpack and host-loop traffic are excluded.\","
+        << "\"fences\":\"Counts describe observed fence begin/end events. The profiler requests no "
+           "additional global fences.\","
+        << "\"in_flight\":\"Serial is synchronous. Live View bytes include retained snapshots, "
+           "candidates, temporaries and packed consumer payload.\","
+        << "\"excluded\":\"STL/config/observer storage, allocation headers and allocator overhead, "
+           "RSS, host-loop traffic, kernel memory traffic and physical device transfers\"},"
+        << "\"events\":[";
     bool first = true;
     for (const auto& event : o.events) {
-        if (!first) std::cout << ',';
+        if (!first)
+            std::cout << ',';
         first = false;
-        std::cout << "{\"kind\":" << std::quoted(event.kind) << ",\"phase\":" << std::quoted(event.phase)
-                  << ",\"label\":" << std::quoted(event.label) << ",\"source\":" << std::quoted(event.source)
+        std::cout << "{\"kind\":" << std::quoted(event.kind)
+                  << ",\"phase\":" << std::quoted(event.phase)
+                  << ",\"label\":" << std::quoted(event.label)
+                  << ",\"source\":" << std::quoted(event.source)
                   << ",\"space\":" << std::quoted(event.space) << ",\"bytes\":" << event.bytes
-                  << ",\"allocation_id\":" << event.allocation_id << ",\"live_bytes\":" << event.live_bytes << '}';
+                  << ",\"allocation_id\":" << event.allocation_id
+                  << ",\"live_bytes\":" << event.live_bytes << '}';
     }
     std::cout << "]}\n";
 }
-} // namespace
+}  // namespace
 int main() {
     static_assert(KOKKOS_VERSION == 50202, "measurement is pinned to Kokkos 5.2.2");
     // An externally injected tool could replace callbacks or add fences.
-    for (const char* name : {"KOKKOS_TOOLS_LIBS", "KOKKOS_PROFILE_LIBRARY", "KOKKOS_TOOLS_LIBRARY"}) {
+    for (const char* name :
+         {"KOKKOS_TOOLS_LIBS", "KOKKOS_PROFILE_LIBRARY", "KOKKOS_TOOLS_LIBRARY"}) {
         if (const char* value = std::getenv(name); value && *value) {
             std::cerr << "measurement rejects external Kokkos Tools library: " << name << '\n';
             return 2;

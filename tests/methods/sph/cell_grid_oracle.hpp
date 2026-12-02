@@ -6,8 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
-#include <methods/sph/neighbors/CellGrid.hpp>
 #include <methods/sph/Density3D.hpp>
+#include <methods/sph/neighbors/CellGrid.hpp>
 #include <new>
 #include <stdexcept>
 #include <utility>
@@ -19,7 +19,8 @@ struct CallbackAllocationFailure : std::bad_alloc, std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 using Position = Kokkos::View<real* [3], Kokkos::LayoutLeft, Kokkos::HostSpace>;
-template <class T> using Array = Kokkos::View<T*, Kokkos::HostSpace>;
+template <class T>
+using Array = Kokkos::View<T*, Kokkos::HostSpace>;
 struct Particle {
     std::array<real, 3> position;
     real mass;
@@ -32,11 +33,12 @@ struct Fields {
     Array<std::uint64_t> ids;
     Array<std::uint8_t> ghost;
     explicit Fields(const std::vector<Particle>& input)
-        : position("test.position", input.size()), mass("test.mass", input.size()),
-          ids("test.ids", input.size()), ghost("test.ghost", input.size()) {
+        : position("test.position", input.size()),
+          mass("test.mass", input.size()),
+          ids("test.ids", input.size()),
+          ghost("test.ghost", input.size()) {
         for (std::size_t i = 0; i < input.size(); ++i) {
-            for (int k = 0; k < 3; ++k)
-                position(i, k) = input[i].position[k];
+            for (int k = 0; k < 3; ++k) position(i, k) = input[i].position[k];
             mass(i) = input[i].mass;
             ids(i) = input[i].id;
             ghost(i) = input[i].ghost;
@@ -46,7 +48,8 @@ struct Fields {
         return {position, mass, ids, ghost};
     }
 };
-template <class T> T checked(Result<T> result) {
+template <class T>
+T checked(Result<T> result) {
     if (!result.ok())
         throw std::runtime_error(result.status().message());
     return std::move(result).value();
@@ -72,8 +75,7 @@ struct Oracle {
 inline Oracle explicit_csr(const std::vector<Particle>& input) {
     Oracle oracle;
     std::map<std::uint64_t, const Particle*> by_id;
-    for (const auto& particle : input)
-        by_id.emplace(particle.id, &particle);
+    for (const auto& particle : input) by_id.emplace(particle.id, &particle);
     const auto distance_squared = [](const Particle& a, const Particle& b, auto sum) {
         using Scalar = decltype(sum);
         for (int k = 0; k < 3; ++k) {
@@ -111,4 +113,4 @@ inline Oracle explicit_csr(const std::vector<Particle>& input) {
     }
     return oracle;
 }
-} // namespace sph_test
+}  // namespace sph_test

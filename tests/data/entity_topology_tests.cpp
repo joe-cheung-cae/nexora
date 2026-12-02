@@ -1,15 +1,16 @@
 #include <gtest/gtest.h>
+
 #include <Kokkos_Core.hpp>
 #include <array>
 #include <cstdint>
-#include <limits>
-#include <nexora/data/FieldDescriptor.hpp>
-#include <span>
-#include <utility>
 #include <data/CsrAdjacency.hpp>
 #include <data/EntityCapacity.hpp>
 #include <data/EntityOrder.hpp>
 #include <data/Permutation.hpp>
+#include <limits>
+#include <nexora/data/FieldDescriptor.hpp>
+#include <span>
+#include <utility>
 
 namespace {
 using namespace nexora;
@@ -25,14 +26,13 @@ EntityNamespace particles(DomainId domain = DomainId{1},
 TEST(EntityTopology, OrderAndPermutation) {
     const Kokkos::Serial exec;
     const auto ns = particles();
-    Ids old_ids{GlobalEntityId{10}, GlobalEntityId{30}, GlobalEntityId{20},
-                GlobalEntityId{40}};
+    Ids old_ids{GlobalEntityId{10}, GlobalEntityId{30}, GlobalEntityId{20}, GlobalEntityId{40}};
     const Ids new_ids{GlobalEntityId{20}, GlobalEntityId{10}, GlobalEntityId{40},
                       GlobalEntityId{30}};
     const auto old_order = EntityOrder::create(exec, ns, LayoutVersion{3}, old_ids);
     const auto new_order = EntityOrder::create(exec, ns, LayoutVersion{4}, new_ids);
     ASSERT_TRUE(old_order.ok() && new_order.ok());
-    old_ids[0] = GlobalEntityId{999}; // Order owns a stable snapshot, not the caller's span.
+    old_ids[0] = GlobalEntityId{999};  // Order owns a stable snapshot, not the caller's span.
     const auto& old = old_order.value();
     const auto& next = new_order.value();
     EXPECT_EQ(old.entity_namespace(), ns);
@@ -50,30 +50,31 @@ TEST(EntityTopology, OrderAndPermutation) {
         ASSERT_EQ(permutation.value().old_to_new()(i), expected_old_to_new[i]);
     }
 
-    const auto wrong_domain = EntityOrder::create(exec, particles(DomainId{2}),
-                                                   LayoutVersion{5}, new_ids);
+    const auto wrong_domain =
+        EntityOrder::create(exec, particles(DomainId{2}), LayoutVersion{5}, new_ids);
     ASSERT_TRUE(wrong_domain.ok());
     ASSERT_FALSE(Permutation::between(exec, old, wrong_domain.value()).ok());
-    const auto duplicate = EntityOrder::create(
-        exec, ns, LayoutVersion{5}, std::array{GlobalEntityId{10}, GlobalEntityId{10}});
+    const auto duplicate = EntityOrder::create(exec, ns, LayoutVersion{5},
+                                               std::array{GlobalEntityId{10}, GlobalEntityId{10}});
     ASSERT_FALSE(duplicate.ok());
     const auto missing = EntityOrder::create(
-        exec, ns, LayoutVersion{5}, std::array{GlobalEntityId{10}, GlobalEntityId{30},
-                                               GlobalEntityId{20}, GlobalEntityId{99}});
+        exec, ns, LayoutVersion{5},
+        std::array{GlobalEntityId{10}, GlobalEntityId{30}, GlobalEntityId{20}, GlobalEntityId{99}});
     ASSERT_TRUE(missing.ok());
     ASSERT_FALSE(Permutation::between(exec, old, missing.value()).ok());
     const auto same_version_wrong_order = EntityOrder::create(
-        exec, ns, LayoutVersion{3}, std::array{GlobalEntityId{30}, GlobalEntityId{10},
-                                               GlobalEntityId{20}, GlobalEntityId{40}});
+        exec, ns, LayoutVersion{3},
+        std::array{GlobalEntityId{30}, GlobalEntityId{10}, GlobalEntityId{20}, GlobalEntityId{40}});
     ASSERT_TRUE(same_version_wrong_order.ok());
     ASSERT_FALSE(Permutation::between(exec, old, same_version_wrong_order.value()).ok());
-    const auto empty = EntityOrder::create(exec, ns, LayoutVersion{6}, std::span<const GlobalEntityId>{});
+    const auto empty =
+        EntityOrder::create(exec, ns, LayoutVersion{6}, std::span<const GlobalEntityId>{});
     ASSERT_TRUE(empty.ok() && empty.value().size() == 0);
     const auto empty_perm = Permutation::between(exec, empty.value(), empty.value());
     ASSERT_TRUE(empty_perm.ok());
     ASSERT_TRUE(!EntityOrder::create(exec, particles(DomainId{1}, Association::particle, ""),
-                                LayoutVersion{6}, std::span<const GlobalEntityId>{})
-                .ok());
+                                     LayoutVersion{6}, std::span<const GlobalEntityId>{})
+                     .ok());
 
     Kokkos::View<std::uint64_t**, Kokkos::LayoutRight, Kokkos::HostSpace> strided_backing(
         "strided entity IDs", 4, 2);
@@ -88,7 +89,7 @@ TEST(EntityTopology, OrderAndPermutation) {
     strided_backing(0, 0) = 999;
     strided_backing(1, 0) = 998;
     ASSERT_TRUE(copied.value().ids()(0) == 100 && copied.value().ids()(1) == 102 &&
-           copied.value().ids()(2) == 104 && copied.value().ids()(3) == 106);
+                copied.value().ids()(2) == 104 && copied.value().ids()(3) == 106);
     Kokkos::View<std::uint64_t**, Kokkos::Serial> wrong_rank("rank two IDs", 2, 2);
     Kokkos::View<std::int32_t*, Kokkos::Serial> wrong_dtype("wrong type IDs", 2);
     ASSERT_FALSE(EntityOrder::copy_from(exec, particles(), LayoutVersion{18}, wrong_rank).ok());
@@ -110,8 +111,8 @@ TEST(EntityTopology, Csr) {
     const Kokkos::Serial exec;
     const auto ns = particles();
     const auto row_order = EntityOrder::create(
-        exec, ns, LayoutVersion{7}, std::array{GlobalEntityId{10}, GlobalEntityId{30},
-                                               GlobalEntityId{20}, GlobalEntityId{40}});
+        exec, ns, LayoutVersion{7},
+        std::array{GlobalEntityId{10}, GlobalEntityId{30}, GlobalEntityId{20}, GlobalEntityId{40}});
     ASSERT_TRUE(row_order.ok());
     std::array<Offset, 5> offsets{0, 2, 2, 3, 5};
     std::array<LocalIndex, 5> indices{1, 2, 3, 0, 2};
@@ -119,7 +120,7 @@ TEST(EntityTopology, Csr) {
                                             TopologyVersion{9}, offsets, indices);
     ASSERT_TRUE(graph.ok());
     offsets[1] = 0;
-    indices[0] = 3; // CSR owns snapshots of both caller spans.
+    indices[0] = 3;  // CSR owns snapshots of both caller spans.
     const std::array<Offset, 5> expected_offsets{0, 2, 2, 3, 5};
     const std::array<LocalIndex, 5> expected_indices{1, 2, 3, 0, 2};
     for (std::size_t i = 0; i < 5; ++i) {
@@ -130,57 +131,61 @@ TEST(EntityTopology, Csr) {
     const std::array<Offset, 5> above_terminal{0, 2, 3, 6, 5};
     for (const auto& invalid_offsets : {decreasing, above_terminal}) {
         const auto invalid = CsrAdjacency::create(exec, row_order.value(), row_order.value(),
-                                                 TopologyVersion{9}, invalid_offsets, indices);
+                                                  TopologyVersion{9}, invalid_offsets, indices);
         EXPECT_EQ(invalid.status().code(), StatusCode::invalid_argument);
     }
     const std::array<Offset, 5> wrong_end{0, 2, 2, 3, 4};
-    ASSERT_TRUE(!CsrAdjacency::create(exec, row_order.value(), row_order.value(), TopologyVersion{9},
-                                 wrong_end, indices).ok());
-    ASSERT_TRUE(!CsrAdjacency::create(exec, row_order.value(), row_order.value(), TopologyVersion{9},
-                                 std::array<Offset, 4>{0, 2, 3, 5}, indices).ok());
-    ASSERT_TRUE(!CsrAdjacency::create(exec, row_order.value(), row_order.value(), TopologyVersion{9},
-                                 std::array<Offset, 5>{1, 2, 2, 3, 5}, indices).ok());
+    ASSERT_TRUE(!CsrAdjacency::create(exec, row_order.value(), row_order.value(),
+                                      TopologyVersion{9}, wrong_end, indices)
+                     .ok());
+    ASSERT_TRUE(!CsrAdjacency::create(exec, row_order.value(), row_order.value(),
+                                      TopologyVersion{9}, std::array<Offset, 4>{0, 2, 3, 5},
+                                      indices)
+                     .ok());
+    ASSERT_TRUE(!CsrAdjacency::create(exec, row_order.value(), row_order.value(),
+                                      TopologyVersion{9}, std::array<Offset, 5>{1, 2, 2, 3, 5},
+                                      indices)
+                     .ok());
 
-    const auto empty_rows = EntityOrder::create(exec, ns, LayoutVersion{11},
-                                                std::span<const GlobalEntityId>{});
-    const auto empty_graph = CsrAdjacency::create(exec, empty_rows.value(), empty_rows.value(),
-                                                  TopologyVersion{12}, std::array<Offset, 1>{0},
-                                                  std::span<const LocalIndex>{});
+    const auto empty_rows =
+        EntityOrder::create(exec, ns, LayoutVersion{11}, std::span<const GlobalEntityId>{});
+    const auto empty_graph =
+        CsrAdjacency::create(exec, empty_rows.value(), empty_rows.value(), TopologyVersion{12},
+                             std::array<Offset, 1>{0}, std::span<const LocalIndex>{});
     ASSERT_TRUE(empty_graph.ok() && empty_graph.value().offsets()(0) == 0);
 
     const auto col_ns = particles(DomainId{2}, Association::node, "nodes");
-    const auto columns = EntityOrder::create(
-        exec, col_ns, LayoutVersion{13}, std::array{GlobalEntityId{5}, GlobalEntityId{6}});
-    const auto rows = EntityOrder::create(
-        exec, ns, LayoutVersion{13},
-        std::array{GlobalEntityId{50}, GlobalEntityId{60}, GlobalEntityId{70}});
+    const auto columns = EntityOrder::create(exec, col_ns, LayoutVersion{13},
+                                             std::array{GlobalEntityId{5}, GlobalEntityId{6}});
+    const auto rows =
+        EntityOrder::create(exec, ns, LayoutVersion{13},
+                            std::array{GlobalEntityId{50}, GlobalEntityId{60}, GlobalEntityId{70}});
     ASSERT_TRUE(columns.ok() && rows.ok());
     const std::array<Offset, 4> bipartite_offsets{0, 1, 3, 3};
-    const auto bipartite = CsrAdjacency::create(exec, rows.value(), columns.value(),
-                                                TopologyVersion{14}, bipartite_offsets,
-                                                std::array<LocalIndex, 3>{1, 0, 1});
+    const auto bipartite =
+        CsrAdjacency::create(exec, rows.value(), columns.value(), TopologyVersion{14},
+                             bipartite_offsets, std::array<LocalIndex, 3>{1, 0, 1});
     ASSERT_TRUE(bipartite.ok());
     EXPECT_EQ(bipartite.value().topology(), TopologyVersion{14});
     EXPECT_EQ(bipartite.value().rows().entity_namespace(), ns);
     EXPECT_EQ(bipartite.value().columns().entity_namespace(), col_ns);
     EXPECT_EQ(bipartite.value().columns().layout(), LayoutVersion{13});
-    const auto bad_column = CsrAdjacency::create(exec, rows.value(), columns.value(),
-                                                 TopologyVersion{14}, bipartite_offsets,
-                                                 std::array<LocalIndex, 3>{1, 0, 2});
+    const auto bad_column =
+        CsrAdjacency::create(exec, rows.value(), columns.value(), TopologyVersion{14},
+                             bipartite_offsets, std::array<LocalIndex, 3>{1, 0, 2});
     EXPECT_EQ(bad_column.status().code(), StatusCode::invalid_argument);
 
-    const auto one_row = EntityOrder::create(exec, ns, LayoutVersion{15},
-                                             std::array{GlobalEntityId{70}});
-    const auto long_columns = EntityOrder::create(
-        exec, col_ns, LayoutVersion{15},
-        std::array{GlobalEntityId{5}, GlobalEntityId{6}, GlobalEntityId{7}});
+    const auto one_row =
+        EntityOrder::create(exec, ns, LayoutVersion{15}, std::array{GlobalEntityId{70}});
+    const auto long_columns =
+        EntityOrder::create(exec, col_ns, LayoutVersion{15},
+                            std::array{GlobalEntityId{5}, GlobalEntityId{6}, GlobalEntityId{7}});
     std::array<LocalIndex, 8193> long_indices{};
     for (std::size_t i = 0; i < long_indices.size(); ++i)
         long_indices[i] = static_cast<LocalIndex>(i % 3);
-    const auto long_row = CsrAdjacency::create(exec, one_row.value(), long_columns.value(),
-                                               TopologyVersion{16},
-                                               std::array<Offset, 2>{0, long_indices.size()},
-                                               long_indices);
+    const auto long_row =
+        CsrAdjacency::create(exec, one_row.value(), long_columns.value(), TopologyVersion{16},
+                             std::array<Offset, 2>{0, long_indices.size()}, long_indices);
     ASSERT_TRUE(long_row.ok());
 }
 
@@ -190,15 +195,19 @@ TEST(EntityTopology, CapacityAndVersions) {
     ASSERT_FALSE(checked_entity_count(max_count + 1).ok());
     ASSERT_TRUE(checked_array_bytes(3, sizeof(Offset)).ok());
     ASSERT_TRUE(!checked_array_bytes(std::numeric_limits<std::uint64_t>::max(),
-                                std::numeric_limits<std::size_t>::max()).ok());
-    ASSERT_FALSE(checked_csr_capacity(max_count, max_count, std::numeric_limits<std::uint64_t>::max()).ok());
+                                     std::numeric_limits<std::size_t>::max())
+                     .ok());
+    ASSERT_FALSE(
+        checked_csr_capacity(max_count, max_count, std::numeric_limits<std::uint64_t>::max()).ok());
     const auto max_entries_without_multiply_overflow =
         static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max() / sizeof(LocalIndex));
     ASSERT_FALSE(checked_csr_capacity(1, 1, max_entries_without_multiply_overflow).ok());
-    const auto overflowing_rows = checked_csr_capacity(std::numeric_limits<std::uint64_t>::max(), 0, 0);
+    const auto overflowing_rows =
+        checked_csr_capacity(std::numeric_limits<std::uint64_t>::max(), 0, 0);
     EXPECT_EQ(overflowing_rows.status().code(), StatusCode::invalid_argument);
     EXPECT_EQ(overflowing_rows.status().message(), "integer conversion out of range");
-    ASSERT_FALSE(checked_next_version(LayoutVersion{std::numeric_limits<std::uint64_t>::max()}).ok());
+    ASSERT_FALSE(
+        checked_next_version(LayoutVersion{std::numeric_limits<std::uint64_t>::max()}).ok());
     ASSERT_FALSE(checked_increment(std::numeric_limits<std::uint64_t>::max()).ok());
 }
-} // namespace
+}  // namespace

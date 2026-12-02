@@ -2,10 +2,10 @@
 
 namespace nexora::sph {
 
-real wall_pressure(const NeighborView3D& grid, LocalIndex wall, const NeighborView3D::Indices& row_of_slot,
-                     const Values::const_type& density, const Values::const_type& pressure,
-                     const std::array<real, 3>& wall_acceleration,
-                     const std::array<real, 3>& gravity) {
+real wall_pressure(const NeighborView3D& grid, LocalIndex wall,
+                   const NeighborView3D::Indices& row_of_slot, const Values::const_type& density,
+                   const Values::const_type& pressure, const std::array<real, 3>& wall_acceleration,
+                   const std::array<real, 3>& gravity) {
     real numerator = 0;
     real weights = 0;
     const auto& fields = grid.fields();
@@ -28,16 +28,17 @@ real wall_pressure(const NeighborView3D& grid, LocalIndex wall, const NeighborVi
 }
 
 std::optional<real> wall_coefficient(const NeighborView3D& grid, LocalIndex wall,
-                                       const NeighborView3D::Indices& row_of_slot,
-                                       const Values::const_type& density,
-                                       const Values::const_type& pressure,
-                                       const std::array<real, 3>& wall_acceleration,
-                                       const std::array<real, 3>& gravity, const TaitEos& eos) {
-    const real p = wall_pressure(grid, wall, row_of_slot, density, pressure, wall_acceleration, gravity);
+                                     const NeighborView3D::Indices& row_of_slot,
+                                     const Values::const_type& density,
+                                     const Values::const_type& pressure,
+                                     const std::array<real, 3>& wall_acceleration,
+                                     const std::array<real, 3>& gravity, const TaitEos& eos) {
+    const real p =
+        wall_pressure(grid, wall, row_of_slot, density, pressure, wall_acceleration, gravity);
     const real rho = eos.density_from_pressure(p);
     if (!(rho > 0 && Kokkos::isfinite(rho)))
         return std::nullopt;
     return p / (rho * rho);
 }
 
-} // namespace nexora::sph
+}  // namespace nexora::sph

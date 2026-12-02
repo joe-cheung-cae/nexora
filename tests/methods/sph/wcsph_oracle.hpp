@@ -1,8 +1,10 @@
 #pragma once
-#include "cell_grid_oracle.hpp"
 #include <gtest/gtest.h>
+
 #include <limits>
 #include <methods/sph/Pressure3D.hpp>
+
+#include "cell_grid_oracle.hpp"
 namespace sph_test {
 struct ForceOracle {
     Oracle csr;
@@ -12,10 +14,9 @@ struct ForceOracle {
 inline ForceOracle force_oracle(const std::vector<Particle>& input, sph::WcsphParameters parameters,
                                 const std::map<std::uint64_t, long double>& density = {}) {
     auto all_local = input;
-    for (auto& particle : all_local)
-        particle.ghost = 0;
+    for (auto& particle : all_local) particle.ghost = 0;
     ForceOracle result;
-    result.csr = explicit_csr(all_local); // Ghost density needs its complete local CSR too.
+    result.csr = explicit_csr(all_local);  // Ghost density needs its complete local CSR too.
     if (!density.empty())
         result.csr.density = density;
     const long double pi = std::acos(-1.0L);
@@ -69,8 +70,7 @@ inline ForceOracle force_oracle(const std::vector<Particle>& input, sph::WcsphPa
 // Both participant snapshots and direct operator results expose these observations.
 // Keeping one checker preserves the independent CSR reference and error bounds.
 template <class Observation>
-inline void check_force_snapshot(const Observation& snapshot,
-                                 const std::vector<Particle>& input,
+inline void check_force_snapshot(const Observation& snapshot, const std::vector<Particle>& input,
                                  sph::WcsphParameters parameters,
                                  const std::map<std::uint64_t, long double>& density = {}) {
     const auto oracle = force_oracle(input, parameters, density);
@@ -79,7 +79,7 @@ inline void check_force_snapshot(const Observation& snapshot,
     for (std::size_t row = 0; row < snapshot.row_count(); ++row) {
         const auto id = snapshot.row_id(row);
         seen.push_back(id);
-        ASSERT_TRUE(oracle.acceleration.contains(id)); // No ghost output row.
+        ASSERT_TRUE(oracle.acceleration.contains(id));  // No ghost output row.
         const auto csr_row = oracle.csr.row_by_id.at(id);
         const std::vector<std::uint64_t> expected(
             oracle.csr.ids.begin() + oracle.csr.offsets[csr_row],
@@ -95,8 +95,7 @@ inline void check_force_snapshot(const Observation& snapshot,
         const long double epsilon = std::numeric_limits<real>::epsilon();
         EXPECT_LE(
             std::abs(static_cast<long double>(snapshot.density(row)) - oracle.csr.density.at(id)),
-            32 * (expected.size() + 1) * epsilon *
-                oracle.csr.density.at(id));
+            32 * (expected.size() + 1) * epsilon * oracle.csr.density.at(id));
         const auto pressure = checked(snapshot.pressure(row));
         EXPECT_LE(std::abs(static_cast<long double>(pressure) - oracle.pressure.at(id)),
                   64 * epsilon * oracle.pressure_scale.at(id));
@@ -112,4 +111,4 @@ inline void check_force_snapshot(const Observation& snapshot,
     std::sort(seen.begin(), seen.end());
     EXPECT_EQ(std::adjacent_find(seen.begin(), seen.end()), seen.end());
 }
-} // namespace sph_test
+}  // namespace sph_test

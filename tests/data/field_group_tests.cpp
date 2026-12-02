@@ -1,8 +1,9 @@
+#include <gtest/gtest.h>
+
 #include <Kokkos_Core.hpp>
 #include <array>
 #include <barrier>
 #include <data/FieldIssuer.hpp>
-#include <gtest/gtest.h>
 #include <optional>
 #include <stdexcept>
 #include <thread>
@@ -27,7 +28,8 @@ FieldDescriptor descriptor(FieldAccess access = FieldAccess::read) {
     return field;
 }
 
-template <class View> auto read_request(const FieldIssuer& issuer, const View& view) {
+template <class View>
+auto read_request(const FieldIssuer& issuer, const View& view) {
     const std::array axes{FieldAxis{view.extent(0)}};
     return issuer.request_read(view, descriptor(), issuer.stamp(), {Association::node, "1", axes});
 }
@@ -40,15 +42,12 @@ auto write_request(const FieldIssuer& issuer, const View& view,
                                 {Association::node, "1", axes}, access);
 }
 
-template <class Request> concept ExposesAuthority = requires(Request request) {
-    request.value().authority;
-};
-template <class Request> concept ExposesAccess = requires(Request request) {
-    request.value().access;
-};
-template <class Request> concept ExposesBinding = requires(Request request) {
-    request.value().binding;
-};
+template <class Request>
+concept ExposesAuthority = requires(Request request) { request.value().authority; };
+template <class Request>
+concept ExposesAccess = requires(Request request) { request.value().access; };
+template <class Request>
+concept ExposesBinding = requires(Request request) { request.value().binding; };
 using ReadRequest =
     decltype(read_request(std::declval<const FieldIssuer&>(), std::declval<const Values&>()));
 using WriteRequest =
@@ -57,7 +56,8 @@ static_assert(!ExposesAuthority<ReadRequest> && !ExposesAuthority<WriteRequest>)
 static_assert(!ExposesAccess<ReadRequest> && !ExposesAccess<WriteRequest>);
 static_assert(!ExposesBinding<ReadRequest> && !ExposesBinding<WriteRequest>);
 
-template <class T> T take(Result<T> result) {
+template <class T>
+T take(Result<T> result) {
     if (!result.ok())
         throw std::runtime_error(result.status().message());
     return std::move(result).value();
@@ -196,4 +196,4 @@ TEST(FieldGroup, ConcurrentGroupsUseOneLockOrder) {
         }
     }
 }
-} // namespace
+}  // namespace

@@ -4,8 +4,9 @@
 #include <stdexcept>
 #include <utility>
 namespace nexora {
-template <class T> class Result {
-  public:
+template <class T>
+class Result {
+   public:
     Result(T value) : value_(std::move(value)) {}
     Result(Status status) : status_(std::move(status)) {
         if (status_.ok())
@@ -27,8 +28,8 @@ template <class T> class Result {
         return std::move(value_).value();
     }
 
-  private:
+   private:
     std::optional<T> value_;
     Status status_;
 };
-} // namespace nexora
+}  // namespace nexora

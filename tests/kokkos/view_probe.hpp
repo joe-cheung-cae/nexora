@@ -11,8 +11,8 @@ inline int verify_native_views(std::ostream& errors) {
     using ExecutionSpace = Kokkos::DefaultExecutionSpace;
     using Values = Kokkos::View<int*, ExecutionSpace>;
     using RealValues = Kokkos::View<nexora::real*, ExecutionSpace>;
-    using Components = Kokkos::View<int*[3], Kokkos::LayoutRight, ExecutionSpace>;
-    using Matrices = Kokkos::View<int*[2][2], Kokkos::LayoutRight, ExecutionSpace>;
+    using Components = Kokkos::View<int* [3], Kokkos::LayoutRight, ExecutionSpace>;
+    using Matrices = Kokkos::View<int* [2][2], Kokkos::LayoutRight, ExecutionSpace>;
     static_assert(Components::rank() == 2 && Matrices::rank() == 3);
     static_assert(!std::is_assignable_v<decltype(std::declval<Values::const_type>()(0)), int>);
     constexpr int count = 32;
@@ -45,8 +45,10 @@ inline int verify_native_views(std::ostream& errors) {
     Kokkos::parallel_for(
         "nexora_real_probe", Kokkos::RangePolicy<ExecutionSpace>(execution_space, 0, count),
         KOKKOS_LAMBDA(int index) {
-            const Kokkos::Array<nexora::real, 2> coefficients{nexora::real{0.5}, nexora::real{0.25}};
-            real_values(index) = coefficients[0] * static_cast<nexora::real>(index) + coefficients[1];
+            const Kokkos::Array<nexora::real, 2> coefficients{nexora::real{0.5},
+                                                              nexora::real{0.25}};
+            real_values(index) =
+                coefficients[0] * static_cast<nexora::real>(index) + coefficients[1];
         });
 
     // Managed const Views retain the allocations after every writable handle is gone.
@@ -72,7 +74,7 @@ inline int verify_native_views(std::ostream& errors) {
         const int expected = 3 * index - 7;
         if (host_values(index) != expected) {
             errors << "Element " << index << " expected " << expected << ", got "
-                      << host_values(index) << '\n';
+                   << host_values(index) << '\n';
             ++mismatches;
         }
         for (int component = 0; component < 3; ++component)
@@ -85,10 +87,11 @@ inline int verify_native_views(std::ostream& errors) {
         if (host_column(index) != index + 1)
             ++mismatches;
         // Every result is exactly representable in both supported precisions.
-        const nexora::real expected_real = static_cast<nexora::real>(2 * index + 1) / nexora::real{4};
+        const nexora::real expected_real =
+            static_cast<nexora::real>(2 * index + 1) / nexora::real{4};
         if (host_real_values(index) != expected_real) {
             errors << "Real element " << index << " expected " << expected_real << ", got "
-                      << host_real_values(index) << '\n';
+                   << host_real_values(index) << '\n';
             ++mismatches;
         }
     }
@@ -99,8 +102,8 @@ inline int verify_native_views(std::ostream& errors) {
 
     std::cout << "Verified " << count << " Kokkos scalar/vector/matrix results, managed const "
               << "ownership, and strided subviews on " << ExecutionSpace::name()
-              << ". Final scalar value " << host_values(count - 1) << "; real="
-              << (std::is_same_v<nexora::real, double> ? "double" : "float")
+              << ". Final scalar value " << host_values(count - 1)
+              << "; real=" << (std::is_same_v<nexora::real, double> ? "double" : "float")
               << ", final real value " << host_real_values(count - 1) << '\n';
     return 0;
 }

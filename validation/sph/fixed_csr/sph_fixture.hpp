@@ -20,7 +20,8 @@ inline constexpr std::array<std::uint32_t, 15> indices{1, 2, 3, 0, 2, 3, 5, 0, 1
 inline constexpr std::array<std::uint64_t, 5> reordered_rows{40, 50, 10, 20, 30};
 inline constexpr std::array<std::uint64_t, 6> reordered_columns{60, 40, 50, 10, 20, 30};
 inline constexpr std::array<std::uint64_t, 6> reordered_offsets{0, 4, 4, 7, 11, 15};
-inline constexpr std::array<std::uint32_t, 15> reordered_indices{3, 5, 4, 0, 5, 4, 1, 3, 5, 1, 0, 3, 4, 1, 0};
+inline constexpr std::array<std::uint32_t, 15> reordered_indices{3, 5, 4, 0, 5, 4, 1, 3,
+                                                                 5, 1, 0, 3, 4, 1, 0};
 
 inline constexpr std::array density_numerators{81, 115, 253, 337, 160};
 inline constexpr int sum_numerator = 946;
@@ -48,4 +49,4 @@ Config frozen_config() {
     return config;
 }
 
-} // namespace nexora::sph_fixture
+}  // namespace nexora::sph_fixture

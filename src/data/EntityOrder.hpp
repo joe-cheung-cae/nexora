@@ -1,5 +1,4 @@
 #pragma once
-#include "EntityCapacity.hpp"
 #include <Kokkos_Core.hpp>
 #include <exception>
 #include <new>
@@ -8,6 +7,8 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+
+#include "EntityCapacity.hpp"
 
 namespace nexora::detail {
 struct EntityNamespace {
@@ -21,18 +22,19 @@ struct EntityNamespace {
 // A snapshot owns its allocation; its only exported handle has const payload.
 // ID retirement/allocation belongs to the owning state, not this snapshot.
 class EntityOrder {
-  public:
+   public:
     using id_view_type = Kokkos::View<const std::uint64_t*, Kokkos::HostSpace>;
     static Result<EntityOrder> create(const Kokkos::Serial&, EntityNamespace, LayoutVersion,
                                       std::span<const GlobalEntityId>);
     template <class IdView>
-    static Result<EntityOrder> copy_from(const Kokkos::Serial& exec, EntityNamespace entity_namespace,
-                                         LayoutVersion layout, const IdView& ids) {
+    static Result<EntityOrder> copy_from(const Kokkos::Serial& exec,
+                                         EntityNamespace entity_namespace, LayoutVersion layout,
+                                         const IdView& ids) {
         if constexpr (IdView::rank() != 1 ||
                       !std::is_same_v<typename IdView::non_const_value_type, std::uint64_t>) {
             return Status{StatusCode::invalid_argument, "entity IDs require rank-1 uint64 storage"};
-        } else if constexpr (!Kokkos::SpaceAccessibility<Kokkos::Serial,
-                                                        typename IdView::memory_space>::accessible) {
+        } else if constexpr (!Kokkos::SpaceAccessibility<
+                                 Kokkos::Serial, typename IdView::memory_space>::accessible) {
             return Status{StatusCode::unsupported, "entity IDs are inaccessible to Serial"};
         } else {
             if (auto status = validate_input(entity_namespace, ids.extent(0)); !status.ok())
@@ -73,7 +75,7 @@ class EntityOrder {
     }
     bool same_order(const EntityOrder&) const;
 
-  private:
+   private:
     EntityOrder(EntityNamespace entity_namespace, LayoutVersion layout, id_view_type ids)
         : namespace_(std::move(entity_namespace)), layout_(layout), ids_(std::move(ids)) {}
     static Status validate_input(const EntityNamespace&, std::size_t);
@@ -82,4 +84,4 @@ class EntityOrder {
     LayoutVersion layout_;
     id_view_type ids_;
 };
-} // namespace nexora::detail
+}  // namespace nexora::detail

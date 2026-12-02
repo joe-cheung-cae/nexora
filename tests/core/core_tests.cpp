@@ -1,9 +1,9 @@
+#include <gtest/gtest.h>
+
+#include <limits>
 #include <nexora/core/CheckedCast.hpp>
 #include <nexora/core/Time.hpp>
 #include <nexora/core/Types.hpp>
-
-#include <gtest/gtest.h>
-#include <limits>
 #include <type_traits>
 
 namespace {
@@ -47,4 +47,4 @@ TEST(Result, DistinguishesSuccessAndErrorStatus) {
     EXPECT_EQ(success.value(), 42);
     EXPECT_THROW((void)Result<int>(Status{}), std::invalid_argument);
 }
-} // namespace
+}  // namespace
