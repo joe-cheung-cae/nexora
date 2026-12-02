@@ -84,7 +84,7 @@ struct PrescribedWallTrajectory3D {
     double last_phase = std::numeric_limits<double>::infinity();
     double time_resolution{};
     /// Sample the owner's absolute pose and physical derivatives at the supplied trajectory time.
-    /// Only phase is folded modulo period. Sampling the same trial twice must yield the same motion.
+    /// The scalar phase is capped at last_phase before periodic folding. Repeated samples must agree.
     WallTrajectoryFunction<Result<RigidWallMotion3D>, WallTrajectoryTime3D, double> motion;
     // Required finite positive physical bound valid throughout the supplied trajectory.
     double sample_step_limit{};
@@ -99,6 +99,7 @@ class PrescribedMovingWall3D final : public SolidWallBoundary3D {
   public:
     PrescribedMovingWall3D(ParticleView particles, PrescribedWallTrajectory3D trajectory);
     WallTrajectoryTime3D initial_time() const { return {trajectory_.initial_phase, 0}; }
+    double unwrapped_phase(WallTrajectoryTime3D time) const;
     Result<double> initial_step_limit() const;
     // The time and limit must come from this trajectory's initialized or
     // previously certified state. The stepper retains them as a pair.

@@ -56,7 +56,7 @@ Result<std::pair<WallTrajectoryTime3D, double>> PrescribedMovingWall3D::advance_
     const WallTrajectoryTime3D end{start.initial_phase, start.elapsed + dt};
     const double delta = end.elapsed - start.elapsed;
     if (!(delta > 0 && delta <= limit && end.elapsed <= last_elapsed_) ||
-        !std::isfinite(end.initial_phase + end.elapsed) ||
+        !std::isfinite(unwrapped_phase(end)) ||
         !(std::abs(delta - dt) <= trajectory_.time_resolution))
         return Status{StatusCode::numerical_failure, "WCSPH wall time span exceeds trajectory certification"};
     return std::pair{end, step_limit_in_domain(end)};
@@ -66,9 +66,13 @@ double PrescribedMovingWall3D::step_limit_in_domain(WallTrajectoryTime3D time) c
     return std::min(trajectory_.sample_step_limit, last_elapsed_ - time.elapsed);
 }
 
+double PrescribedMovingWall3D::unwrapped_phase(WallTrajectoryTime3D time) const {
+    return std::min(time.initial_phase + time.elapsed, trajectory_.last_phase);
+}
+
 Result<SampledWallMotion3D>
 PrescribedMovingWall3D::motion_at_certified_time(WallTrajectoryTime3D time, WallMotionUse3D use) const {
-    double phase = time.initial_phase + time.elapsed;
+    double phase = unwrapped_phase(time);
     if (trajectory_.period > 0) {
         phase = std::fmod(phase, trajectory_.period);
         if (phase < 0)

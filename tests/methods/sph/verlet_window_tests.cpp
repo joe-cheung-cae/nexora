@@ -1934,6 +1934,42 @@ TEST(SphVerlet, MovingWallFiniteEndpointPublishesAndRejectsAnotherStep) {
     }
 }
 
+TEST(SphVerlet, MovingWallSamplesAndPublishesRoundedFiniteEndpoint) {
+    constexpr double first_phase = -.2, last_phase = .1;
+    const Fields empty({}), particles({{{.25, 0, 0}, 2, 70, 1}});
+    const sph::WcsphVerletParameters parameters{{1, .25, 7}, .5};
+    for (const double period : {0., last_phase}) {
+        SCOPED_TRACE(period);
+        TrajectoryCalls calls;
+        auto trajectory = stationary_motion(1);
+        trajectory.initial_phase = trajectory.first_phase = first_phase;
+        trajectory.last_phase = last_phase;
+        trajectory.period = period;
+        trajectory.motion = [&](WallTime time, double phase) -> Result<WallMotion> {
+            calls.push_back({time, phase});
+            const double expected = period > 0 ? 0. : (time.elapsed == 0 ? first_phase : last_phase);
+            if (phase != expected)
+                return Status{StatusCode::invalid_argument, "sample outside the expected wall phase"};
+            return WallMotion{};
+        };
+        sph::WcsphParticipant3D participant(empty.get(), 64, parameters, {}, {},
+                                           WallGroups{{12, wall_fields(particles), trajectory}});
+        Simulation simulation(participant);
+        ASSERT_TRUE(simulation.initialize().ok());
+        const double dt = participant.time_constraint().maximum_step;
+        ASSERT_EQ(dt, last_phase - first_phase);
+        ASSERT_GT(first_phase + dt, last_phase);
+        const auto result = simulation.run(dt);
+        ASSERT_TRUE(result.ok()) << result.message();
+        ASSERT_EQ(calls.size(), 2u);
+        EXPECT_EQ(calls.back().time.elapsed, dt);
+        EXPECT_EQ(checked(participant.read_committed_wall(70)).phase, last_phase);
+        expect_metadata(participant, simulation, dt, 1, 0);
+        EXPECT_TRUE(participant.time_constraint().available);
+        ASSERT_TRUE(simulation.finalize().ok());
+    }
+}
+
 constexpr double piston_reference_position = -2 - 1. / 512;
 constexpr double piston_mass = 8192;
 constexpr double piston_sound_speed = .875;

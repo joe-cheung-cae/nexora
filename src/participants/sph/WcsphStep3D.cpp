@@ -161,7 +161,7 @@ std::optional<WcsphStep3D::MovingWallParticle> WcsphStep3D::moving_wall_particle
     for (const auto& group : walls_) {
         if (const auto* moving = group.moving()) {
             if (const auto* particle = moving->find(particle_id))
-                return MovingWallParticle{group.phase_index, particle->reference_position};
+                return MovingWallParticle{group.phase_index, particle->reference_position, *moving};
         }
     }
     return std::nullopt;
@@ -197,10 +197,10 @@ void WcsphStep3D::write_wall_positions(const ParticleFields3D& fields, const Wal
         });
 }
 
-WallTrajectoryTime3D WcsphStep3D::committed_wall_time(std::uint64_t particle_id, const WallPhases3D& phases) const {
+double WcsphStep3D::committed_wall_phase(std::uint64_t particle_id, const WallPhases3D& phases) const {
     if (const auto particle = moving_wall_particle(particle_id))
-        return phases(particle->phase_index).time;
-    return {}; // A committed ghost outside the moving groups belongs to a fixed wall.
+        return particle->boundary.unwrapped_phase(phases(particle->phase_index).time);
+    return 0; // A committed ghost outside the moving groups belongs to a fixed wall.
 }
 
 void WcsphStep3D::evaluate_pressure_acceleration(WcsphState3D& state, const CellGrid& grid,
