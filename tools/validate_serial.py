@@ -594,6 +594,7 @@ def verify_precision(args, profile, precision):
         "nexora_sph_tests.SphVerlet.WallAssemblyRejectsInvalidParticles",
         "nexora_sph_tests.SphVerlet.MovingWallRejectsUnrepresentableGroupDurationBeforeSampling",
         "nexora_sph_tests.SphVerlet.MovingWallFiniteEndpointPublishesAndRejectsAnotherStep",
+        "nexora_sph_tests.SphVerlet.MovingWallSamplesAndPublishesRoundedFiniteEndpoint",
         "nexora_sph_tests.SphVerlet.DiscreteWallReplayMatchesReferenceFluidImpulse",
         "nexora_sph_tests.SphMbdExchange.TwoSlidersRefinePressureLoadAndReturnedMotion",
         "nexora_sph_tests.SphVerlet.CallerEulerPistonChecksWallConvergenceAndFluidRates",
