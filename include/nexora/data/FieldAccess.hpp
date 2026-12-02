@@ -5,7 +5,7 @@ namespace nexora {
 namespace detail {
 struct FieldGrant;
 class FieldIssuer;
-} // namespace detail
+}  // namespace detail
 
 /** @brief Move-only host lease for synchronous read access to a field allocation.
  *
@@ -14,7 +14,7 @@ class FieldIssuer;
  * Views copied from the binding, before releasing the lease.
  */
 class ReadLease {
-  public:
+   public:
     ReadLease(ReadLease&&) noexcept = default;
     ReadLease& operator=(ReadLease&&) noexcept;
     ReadLease(const ReadLease&) = delete;
@@ -25,7 +25,7 @@ class ReadLease {
         return static_cast<bool>(grant_);
     }
 
-  private:
+   private:
     friend class detail::FieldIssuer;
     explicit ReadLease(std::shared_ptr<detail::FieldGrant> grant) noexcept;
     std::shared_ptr<detail::FieldGrant> grant_;
@@ -37,7 +37,7 @@ class ReadLease {
  * the writable View before releasing the lease.
  */
 class WriteLease {
-  public:
+   public:
     WriteLease(WriteLease&&) noexcept = default;
     WriteLease& operator=(WriteLease&&) noexcept;
     WriteLease(const WriteLease&) = delete;
@@ -48,9 +48,9 @@ class WriteLease {
         return static_cast<bool>(grant_);
     }
 
-  private:
+   private:
     friend class detail::FieldIssuer;
     explicit WriteLease(std::shared_ptr<detail::FieldGrant> grant) noexcept;
     std::shared_ptr<detail::FieldGrant> grant_;
 };
-} // namespace nexora
+}  // namespace nexora

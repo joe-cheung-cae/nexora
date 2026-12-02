@@ -1,7 +1,8 @@
 #pragma once
-#include "EntityOrder.hpp"
 #include <type_traits>
 #include <unordered_map>
+
+#include "EntityOrder.hpp"
 
 namespace nexora::detail {
 struct EntityMapping {
@@ -19,8 +20,9 @@ Result<EntityMapping> match_entity_ids(const Kokkos::Serial& exec,
     static_assert(FromView::rank() == 1 && ToView::rank() == 1);
     static_assert(std::is_same_v<typename FromView::non_const_value_type, std::uint64_t> &&
                   std::is_same_v<typename ToView::non_const_value_type, std::uint64_t>);
-    static_assert(Kokkos::SpaceAccessibility<Kokkos::Serial, typename FromView::memory_space>::accessible &&
-                  Kokkos::SpaceAccessibility<Kokkos::Serial, typename ToView::memory_space>::accessible);
+    static_assert(
+        Kokkos::SpaceAccessibility<Kokkos::Serial, typename FromView::memory_space>::accessible &&
+        Kokkos::SpaceAccessibility<Kokkos::Serial, typename ToView::memory_space>::accessible);
     if (!Kokkos::is_initialized())
         return Status{StatusCode::invalid_state, "ID matching requires active Kokkos runtime"};
     if (auto status = from_namespace.validate(); !status.ok())
@@ -46,13 +48,16 @@ Result<EntityMapping> match_entity_ids(const Kokkos::Serial& exec,
                 return Status{StatusCode::invalid_argument, "source entity IDs are not unique"};
         }
         Kokkos::View<LocalIndex*, Kokkos::HostSpace> forward(
-            Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "permutation.new_to_old"), count.value());
+            Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "permutation.new_to_old"),
+            count.value());
         Kokkos::View<LocalIndex*, Kokkos::HostSpace> inverse(
-            Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "permutation.old_to_new"), count.value());
+            Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "permutation.old_to_new"),
+            count.value());
         for (std::size_t i = 0; i < count.value(); ++i) {
             const auto found = source_indices.find(to(i));
             if (found == source_indices.end())
-                return Status{StatusCode::invalid_argument, "target entity IDs are missing or repeated"};
+                return Status{StatusCode::invalid_argument,
+                              "target entity IDs are missing or repeated"};
             forward(i) = found->second;
             inverse(found->second) = static_cast<LocalIndex>(i);
             source_indices.erase(found);
@@ -66,16 +71,18 @@ Result<EntityMapping> match_entity_ids(const Kokkos::Serial& exec,
 }
 
 class Permutation {
-  public:
-    static Result<Permutation> between(const Kokkos::Serial&, const EntityOrder&, const EntityOrder&);
+   public:
+    static Result<Permutation> between(const Kokkos::Serial&, const EntityOrder&,
+                                       const EntityOrder&);
     EntityMapping::view_type new_to_old() const {
         return mapping_.new_to_old;
     }
     EntityMapping::view_type old_to_new() const {
         return mapping_.old_to_new;
     }
-  private:
+
+   private:
     explicit Permutation(EntityMapping mapping) : mapping_(std::move(mapping)) {}
     EntityMapping mapping_;
 };
-} // namespace nexora::detail
+}  // namespace nexora::detail

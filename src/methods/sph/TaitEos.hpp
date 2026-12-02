@@ -1,7 +1,7 @@
 #pragma once
 
-#include <nexora/core/Status.hpp>
 #include <nexora/core/Real.hpp>
+#include <nexora/core/Status.hpp>
 
 namespace nexora::sph {
 
@@ -13,7 +13,7 @@ struct WcsphParameters {
 };
 
 class TaitEos {
-  public:
+   public:
     explicit TaitEos(WcsphParameters parameters);
     Status validate() const;
 
@@ -21,9 +21,9 @@ class TaitEos {
     real pressure(real density) const;
     real density_from_pressure(real pressure) const;
 
-  private:
+   private:
     WcsphParameters parameters_;
     real bulk_modulus_;
 };
 
-} // namespace nexora::sph
+}  // namespace nexora::sph

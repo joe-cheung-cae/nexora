@@ -1,6 +1,5 @@
-#include <fixed_csr/Density.hpp>
-
 #include <cstddef>
+#include <fixed_csr/Density.hpp>
 #include <limits>
 
 namespace nexora::sph_fixture {
@@ -18,7 +17,7 @@ KOKKOS_INLINE_FUNCTION real contribution(real x, real y, real mass) {
     return mass * ((normalization * real{0.25}) * gap * gap * gap);
 }
 
-} // namespace
+}  // namespace
 
 Result<real> evaluate_density(const Kokkos::Serial& exec, const DensityInput& input,
                               const Values& output) {
@@ -28,7 +27,7 @@ Result<real> evaluate_density(const Kokkos::Serial& exec, const DensityInput& in
     real sum{};
     Kokkos::parallel_reduce(
         "sph.density.gather_and_owned_sum", rows,
-        KOKKOS_LAMBDA(std::size_t row, real& total) {
+        KOKKOS_LAMBDA(std::size_t row, real & total) {
             const auto self = input.self_columns(row);
             const real x = input.positions(self);
             real density = input.masses(self) * normalization;
@@ -38,11 +37,12 @@ Result<real> evaluate_density(const Kokkos::Serial& exec, const DensityInput& in
             }
             output(row) = density;
             total += density;
-        }, sum);
+        },
+        sum);
     // Positive validated masses and supported M4 distances yield nonnegative
     // rows; this bound rejects NaN and infinity as well as real overflow.
     if (!(sum <= std::numeric_limits<real>::max()))
         return Status{StatusCode::numerical_failure, "SPH density or owned sum exceeds real range"};
     return sum;
 }
-} // namespace nexora::sph_fixture
+}  // namespace nexora::sph_fixture

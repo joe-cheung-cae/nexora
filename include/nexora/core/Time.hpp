@@ -14,4 +14,4 @@ struct TimeInterval {
     }
 };
 
-} // namespace nexora
+}  // namespace nexora

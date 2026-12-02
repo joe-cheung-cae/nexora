@@ -9,7 +9,8 @@
 
 namespace nexora::detail {
 struct FieldAuthority;
-template <class T> class ExternalField;
+template <class T>
+class ExternalField;
 
 struct FieldAxis {
     std::size_t extent;
@@ -26,10 +27,12 @@ struct FieldBindingSpec {
 // an allocation for one stamp. Close stops new grants. Existing grants keep the
 // claim and storage alive through their final use.
 class FieldIssuer {
-    template <class Binding> class PendingBinding {
+    template <class Binding>
+    class PendingBinding {
         friend class FieldIssuer;
 
-        PendingBinding(std::shared_ptr<FieldAuthority> authority, FieldAccess access, Binding binding)
+        PendingBinding(std::shared_ptr<FieldAuthority> authority, FieldAccess access,
+                       Binding binding)
             : authority(std::move(authority)), access(access), binding(std::move(binding)) {}
 
         std::shared_ptr<FieldAuthority> authority;
@@ -43,7 +46,7 @@ class FieldIssuer {
         std::size_t index{};
     };
 
-  public:
+   public:
     // Private participant adapter. Its owner has validated the time interval
     // at ingress or constructed a point interval from its admitted clock.
     template <class View>
@@ -71,7 +74,7 @@ class FieldIssuer {
     }
 
     template <class View>
-        requires (!std::is_const_v<typename View::value_type>)
+        requires(!std::is_const_v<typename View::value_type>)
     Result<WriteField<View>> write(const View& view, FieldDescriptor descriptor,
                                    const FieldStamp& expected, const FieldBindingSpec& spec,
                                    FieldAccess access) const {
@@ -81,9 +84,10 @@ class FieldIssuer {
     // Validate and capture each typed binding before arbitration. Only a
     // successful grant can expose these Views to the stage chain.
     template <class View>
-    Result<PendingBinding<ReadField<View>>> request_read(const View& view, FieldDescriptor descriptor,
-                                                        const FieldStamp& expected,
-                                                        const FieldBindingSpec& spec) const {
+    Result<PendingBinding<ReadField<View>>> request_read(const View& view,
+                                                         FieldDescriptor descriptor,
+                                                         const FieldStamp& expected,
+                                                         const FieldBindingSpec& spec) const {
         if (auto valid = validate_binding(view, descriptor, expected, spec); !valid.ok())
             return valid;
         return PendingBinding<ReadField<View>>{
@@ -93,14 +97,16 @@ class FieldIssuer {
     }
 
     template <class View>
-        requires (!std::is_const_v<typename View::value_type>)
-    Result<PendingBinding<WriteField<View>>> request_write(const View& view, FieldDescriptor descriptor,
-                                                          const FieldStamp& expected,
-                                                          const FieldBindingSpec& spec,
-                                                          FieldAccess access) const {
+        requires(!std::is_const_v<typename View::value_type>)
+    Result<PendingBinding<WriteField<View>>> request_write(const View& view,
+                                                           FieldDescriptor descriptor,
+                                                           const FieldStamp& expected,
+                                                           const FieldBindingSpec& spec,
+                                                           FieldAccess access) const {
         if ((access != FieldAccess::overwrite && access != FieldAccess::accumulate) ||
             descriptor.access != access)
-            return Status{StatusCode::invalid_argument, "field does not declare requested write mode"};
+            return Status{StatusCode::invalid_argument,
+                          "field does not declare requested write mode"};
         if (auto valid = validate_binding(view, descriptor, expected, spec); !valid.ok())
             return valid;
         return PendingBinding<WriteField<View>>{
@@ -113,7 +119,7 @@ class FieldIssuer {
     // allocation grant until the last binding is destroyed. Mixed modes for
     // the same allocation are an invalid group.
     template <class... Bindings>
-        requires (sizeof...(Bindings) > 0)
+        requires(sizeof...(Bindings) > 0)
     static Result<std::tuple<Bindings...>> grant(Result<PendingBinding<Bindings>>... requests) {
         Status failure;
         const auto valid_request = [&failure](const auto& request) {
@@ -135,15 +141,17 @@ class FieldIssuer {
         return std::tuple<Bindings...>{attach(requests.value(), std::move(grants[index++]))...};
     }
 
-  private:
-    template <class T> friend class ExternalField;
+   private:
+    template <class T>
+    friend class ExternalField;
     struct StorageRange {
         const void* base;
         std::size_t bytes;
     };
     using AllocationRecord = Kokkos::Impl::SharedAllocationRecord<void, void>;
 
-    template <class View> static auto component_axes(const FieldBindingSpec& spec) {
+    template <class View>
+    static auto component_axes(const FieldBindingSpec& spec) {
         std::array<bool, View::rank()> axes{};
         for (std::size_t axis = 0; axis < View::rank(); ++axis)
             axes[axis] = spec.axes[axis].component;
@@ -161,7 +169,8 @@ class FieldIssuer {
                                 std::span<std::shared_ptr<FieldGrant>> grants);
 
     template <class Binding>
-    static Binding attach(PendingBinding<Binding>& request, std::shared_ptr<FieldGrant> grant) noexcept {
+    static Binding attach(PendingBinding<Binding>& request,
+                          std::shared_ptr<FieldGrant> grant) noexcept {
         using Lease = decltype(request.binding.lease_);
         request.binding.lease_ = Lease(std::move(grant));
         return std::move(request.binding);
@@ -178,7 +187,8 @@ class FieldIssuer {
     // This is the private 5.2.2 adapter for recognizing managed subview aliases.
     // Public fields use only the native View interface.
     static Status check_runtime();
-    template <class View> static Status check_accessibility() {
+    template <class View>
+    static Status check_accessibility() {
         static_assert(Kokkos::is_view<View>::value);
         if (auto valid = check_runtime(); !valid.ok())
             return valid;
@@ -188,21 +198,22 @@ class FieldIssuer {
         return {};
     }
 
-    template <class T> static bool matches_scalar(ScalarType type) {
+    template <class T>
+    static bool matches_scalar(ScalarType type) {
         using Scalar = std::remove_cv_t<T>;
         switch (type) {
-        case ScalarType::float32:
-            return std::is_same_v<Scalar, float>;
-        case ScalarType::float64:
-            return std::is_same_v<Scalar, double>;
-        case ScalarType::int32:
-            return std::is_same_v<Scalar, std::int32_t>;
-        case ScalarType::int64:
-            return std::is_same_v<Scalar, std::int64_t>;
-        case ScalarType::uint32:
-            return std::is_same_v<Scalar, std::uint32_t>;
-        case ScalarType::uint64:
-            return std::is_same_v<Scalar, std::uint64_t>;
+            case ScalarType::float32:
+                return std::is_same_v<Scalar, float>;
+            case ScalarType::float64:
+                return std::is_same_v<Scalar, double>;
+            case ScalarType::int32:
+                return std::is_same_v<Scalar, std::int32_t>;
+            case ScalarType::int64:
+                return std::is_same_v<Scalar, std::int64_t>;
+            case ScalarType::uint32:
+                return std::is_same_v<Scalar, std::uint32_t>;
+            case ScalarType::uint64:
+                return std::is_same_v<Scalar, std::uint64_t>;
         }
         return false;
     }
@@ -212,8 +223,9 @@ class FieldIssuer {
                                                     FieldOwnership ownership) const;
     static Status validate_shape(std::span<const std::size_t> strides,
                                  std::span<const FieldAxis> shape, std::size_t components,
-                                 std::size_t scalar_bytes, std::size_t alignment, const void* view_data,
-                                 const void* allocation_data, std::size_t allocation_bytes);
+                                 std::size_t scalar_bytes, std::size_t alignment,
+                                 const void* view_data, const void* allocation_data,
+                                 std::size_t allocation_bytes);
 
     template <class View>
     Status validate_binding(const View& view, const FieldDescriptor& descriptor,
@@ -222,11 +234,13 @@ class FieldIssuer {
             return valid;
         if (descriptor.association != spec.association || descriptor.units != spec.units ||
             !matches_scalar<typename View::value_type>(descriptor.scalar_type))
-            return {StatusCode::invalid_argument, "field association, units or scalar type mismatch"};
+            return {StatusCode::invalid_argument,
+                    "field association, units or scalar type mismatch"};
         if (auto valid = check_accessibility<View>(); !valid.ok())
             return valid;
-        auto storage = validate_stamp_and_storage(expected, view.impl_track().template get_record<void>(),
-                                                  View::memory_traits::is_unmanaged, descriptor.ownership);
+        auto storage =
+            validate_stamp_and_storage(expected, view.impl_track().template get_record<void>(),
+                                       View::memory_traits::is_unmanaged, descriptor.ownership);
         if (!storage.ok())
             return storage.status();
 
@@ -239,12 +253,12 @@ class FieldIssuer {
                 return {StatusCode::invalid_argument, "field extent mismatch"};
             strides[axis] = view.stride(axis);
         }
-        return validate_shape(strides, spec.axes, descriptor.components, sizeof(typename View::value_type),
-                              alignof(typename View::value_type), view.data(), storage.value().base,
-                              storage.value().bytes);
+        return validate_shape(strides, spec.axes, descriptor.components,
+                              sizeof(typename View::value_type), alignof(typename View::value_type),
+                              view.data(), storage.value().base, storage.value().bytes);
     }
 
     std::shared_ptr<FieldAuthority> authority_;
     FieldStamp stamp_;
 };
-} // namespace nexora::detail
+}  // namespace nexora::detail

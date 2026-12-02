@@ -20,13 +20,16 @@ enum class TransportPurpose { halo, coupling, checkpoint, visualization };
 // record before handoff, and keep the record until its last use has completed.
 // Native View copies are valid for use while the record is active. The record
 // holds any source grants and the reservation for the packed payload.
-template <class T, class Space = Kokkos::HostSpace> class TransportView {
-  public:
+template <class T, class Space = Kokkos::HostSpace>
+class TransportView {
+   public:
     using id_view_type = Kokkos::View<const std::uint64_t*, Space>;
     using value_view_type = Kokkos::View<const T**, Kokkos::LayoutRight, Space>;
 
     TransportView(TransportView&& other) noexcept
-        : descriptor_(std::move(other.descriptor_)), stamp_(other.stamp_), purpose_(other.purpose_),
+        : descriptor_(std::move(other.descriptor_)),
+          stamp_(other.stamp_),
+          purpose_(other.purpose_),
           payload_(std::exchange(other.payload_, std::nullopt)) {}
 
     TransportView& operator=(TransportView&& other) noexcept {
@@ -56,15 +59,15 @@ template <class T, class Space = Kokkos::HostSpace> class TransportView {
         return purpose_;
     }
 
-    id_view_type stable_ids() const & {
+    id_view_type stable_ids() const& {
         return active_payload().ids;
     }
-    id_view_type stable_ids() const && = delete;
+    id_view_type stable_ids() const&& = delete;
 
-    value_view_type values() const & {
+    value_view_type values() const& {
         return active_payload().values;
     }
-    value_view_type values() const && = delete;
+    value_view_type values() const&& = delete;
 
     // Call only once the consumer has stopped using the payload. Destruction
     // also releases this snapshot and signals that the operation is complete.
@@ -72,7 +75,7 @@ template <class T, class Space = Kokkos::HostSpace> class TransportView {
         payload_.reset();
     }
 
-  private:
+   private:
     friend struct detail::TransportBuilder;
 
     struct SourceGrants {
@@ -90,7 +93,9 @@ template <class T, class Space = Kokkos::HostSpace> class TransportView {
 
     TransportView(FieldDescriptor descriptor, FieldStamp stamp, TransportPurpose purpose,
                   Payload payload)
-        : descriptor_(std::move(descriptor)), stamp_(stamp), purpose_(purpose),
+        : descriptor_(std::move(descriptor)),
+          stamp_(stamp),
+          purpose_(purpose),
           payload_(std::move(payload)) {}
 
     const Payload& active_payload() const {
@@ -104,4 +109,4 @@ template <class T, class Space = Kokkos::HostSpace> class TransportView {
     TransportPurpose purpose_;
     std::optional<Payload> payload_;
 };
-} // namespace nexora
+}  // namespace nexora

@@ -1,15 +1,16 @@
 #pragma once
 
-#include "NeighborView3D.hpp"
+#include <functional>
 #include <nexora/core/Result.hpp>
 
-#include <functional>
+#include "NeighborView3D.hpp"
 
 namespace nexora::sph {
 
-// Immutable sorted snapshot of one nonperiodic geometry stage, with a fixed per-case support radius R=2h.
+// Immutable sorted snapshot of one nonperiodic geometry stage, with a fixed per-case support radius
+// R=2h.
 class CellGrid {
-  public:
+   public:
     using Indices = NeighborView3D::Indices;
     enum class StorageGroup { position, mass, identity, cells, permutations, sort_keys };
     using Ticket = std::shared_ptr<const void>;
@@ -38,38 +39,55 @@ class CellGrid {
     // Positions follow this grid's sorted slots. Mass, IDs and ownership come
     // from the existing immutable grid.
     Result<CellGrid> update_positions(const Kokkos::Serial&,
-                                     const decltype(ParticleFields3D::position)&,
-                                     std::size_t max_cells, const AdmitStorage& admit = {}) const;
+                                      const decltype(ParticleFields3D::position)&,
+                                      std::size_t max_cells, const AdmitStorage& admit = {}) const;
 
-    const NeighborView3D& neighbors() const { return query_; }
-    real smoothing_length() const { return query_.smoothing_length(); }
-    real support_radius() const { return query_.support_radius(); }
-    const std::array<Ticket, 3>& field_storage() const { return query_.field_storage_; }
-    const ParticleFields3D& fields() const { return query_.fields(); }
-    const Indices& owned_slots() const { return query_.owned_slots(); }
-    const Indices& cell_begin() const { return query_.cell_begin_; }
+    const NeighborView3D& neighbors() const {
+        return query_;
+    }
+    real smoothing_length() const {
+        return query_.smoothing_length();
+    }
+    real support_radius() const {
+        return query_.support_radius();
+    }
+    const std::array<Ticket, 3>& field_storage() const {
+        return query_.field_storage_;
+    }
+    const ParticleFields3D& fields() const {
+        return query_.fields();
+    }
+    const Indices& owned_slots() const {
+        return query_.owned_slots();
+    }
+    const Indices& cell_begin() const {
+        return query_.cell_begin_;
+    }
     const Indices& sorted_to_input() const {
         return sorted_to_input_;
     }
     const Indices& input_to_sorted() const {
         return input_to_sorted_;
     }
-  private:
+
+   private:
     friend class WcsphStep3D;
     enum class InputKind { external, positions, initial, committed };
     enum class InputOrder { unknown, identity, nonidentity };
     // The solver's initial/position/rebuild entries establish this metadata.
     // General external build/update paths do not consume or compute it.
-    bool input_is_sorted() const { return input_order_ == InputOrder::identity; }
+    bool input_is_sorted() const {
+        return input_order_ == InputOrder::identity;
+    }
     // Only the step owner can supply assembled ownership or immutable accepted
     // geometry. Initial assembly validates all masses and the combined ID set.
     // General build/update callers still validate every external field.
     static Result<CellGrid> build_initial(const Kokkos::Serial&, const ParticleFields3D&,
-                                         std::size_t fluid_count, std::size_t max_cells,
-                                         const AdmitStorage&, real smoothing_length);
+                                          std::size_t fluid_count, std::size_t max_cells,
+                                          const AdmitStorage&, real smoothing_length);
     static Result<CellGrid> rebuild_committed(const Kokkos::Serial&, const ParticleFields3D&,
-                                             std::size_t owned_count, std::size_t max_cells,
-                                             const AdmitStorage&, real smoothing_length);
+                                              std::size_t owned_count, std::size_t max_cells,
+                                              const AdmitStorage&, real smoothing_length);
     CellGrid() = default;
     static Result<CellGrid> prepare(const Kokkos::Serial&, const ParticleFields3D&,
                                     std::size_t max_cells, const CellGrid* previous,
@@ -83,6 +101,6 @@ class CellGrid {
     Ticket permutations_ticket_;
     Indices sorted_to_input_, input_to_sorted_;
     InputOrder input_order_{InputOrder::unknown};
-    bool positions_changed_{}; // Computed by update_positions in the previous grid's slot order.
+    bool positions_changed_{};  // Computed by update_positions in the previous grid's slot order.
 };
-} // namespace nexora::sph
+}  // namespace nexora::sph

@@ -6,7 +6,7 @@ struct ReorderedCsr;
 
 // Duplicate edges, self edges, and row-local ordering are consumer semantics.
 class CsrAdjacency {
-  public:
+   public:
     using offset_view_type = Kokkos::View<const Offset*, Kokkos::HostSpace>;
     using index_view_type = Kokkos::View<const LocalIndex*, Kokkos::HostSpace>;
     static Result<CsrAdjacency> create(const Kokkos::Serial&, const EntityOrder& rows,
@@ -36,11 +36,14 @@ class CsrAdjacency {
         return topology_;
     }
 
-  private:
+   private:
     CsrAdjacency(EntityOrder rows, EntityOrder columns, TopologyVersion topology,
                  offset_view_type offsets, index_view_type indices)
-        : rows_(std::move(rows)), columns_(std::move(columns)), topology_(topology),
-          offsets_(std::move(offsets)), indices_(std::move(indices)) {}
+        : rows_(std::move(rows)),
+          columns_(std::move(columns)),
+          topology_(topology),
+          offsets_(std::move(offsets)),
+          indices_(std::move(indices)) {}
     EntityOrder rows_, columns_;
     TopologyVersion topology_;
     offset_view_type offsets_;
@@ -51,4 +54,4 @@ struct ReorderedCsr {
     CsrAdjacency adjacency;
     Permutation rows, columns;
 };
-} // namespace nexora::detail
+}  // namespace nexora::detail

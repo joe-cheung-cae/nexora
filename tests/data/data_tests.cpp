@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+
 #include <limits>
 #include <nexora/data/FieldRegistry.hpp>
 #include <nexora/data/FieldStamp.hpp>

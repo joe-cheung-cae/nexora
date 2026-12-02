@@ -19,8 +19,7 @@ void check_variables(const Lepton::ExpressionTreeNode& node) {
     const auto& op = node.getOperation();
     if (op.getId() == Lepton::Operation::VARIABLE && op.getName() != "t")
         throw std::invalid_argument("unknown motion variable: " + op.getName());
-    for (const auto& child : node.getChildren())
-        check_variables(child);
+    for (const auto& child : node.getChildren()) check_variables(child);
 }
 
 real wall_value(double value) {
@@ -38,7 +37,7 @@ struct Component {
     Lepton::ParsedExpression value, first;
     std::optional<Lepton::ParsedExpression> second;
 };
-} // namespace
+}  // namespace
 
 struct PrescribedMotion::Impl {
     MotionMode mode;
@@ -123,7 +122,8 @@ Result<std::unique_ptr<PrescribedMotion>> PrescribedMotion::create(const MotionC
 wall::PrescribedWallTrajectory3D PrescribedMotion::trajectory(double sample_step_limit) const {
     wall::PrescribedWallTrajectory3D result;
     result.sample_step_limit = sample_step_limit;
-    result.motion = [this](wall::WallTrajectoryTime3D time, double) -> Result<wall::RigidWallMotion3D> {
+    result.motion = [this](wall::WallTrajectoryTime3D time,
+                           double) -> Result<wall::RigidWallMotion3D> {
         if (time.elapsed == impl_->accepted.elapsed)
             return impl_->accepted.motion;
         if (impl_->trial && time.elapsed == impl_->trial->elapsed)
@@ -137,12 +137,14 @@ Status PrescribedMotion::prepare(double dt) {
     discard();
     const double elapsed = impl_->accepted.elapsed + dt;
     const double time = impl_->accepted.physical_time + dt;
-    if (!(dt > 0 && elapsed > impl_->accepted.elapsed && std::isfinite(elapsed) && std::isfinite(time) &&
-          time > impl_->accepted.physical_time))
-        return {StatusCode::invalid_argument, "prescribed wall step must advance finite physical time"};
+    if (!(dt > 0 && elapsed > impl_->accepted.elapsed && std::isfinite(elapsed) &&
+          std::isfinite(time) && time > impl_->accepted.physical_time))
+        return {StatusCode::invalid_argument,
+                "prescribed wall step must advance finite physical time"};
     try {
         if (impl_->mode == MotionMode::velocity && !(wall_value(dt) > 0))
-            return {StatusCode::numerical_failure, "prescribed velocity step rounds to zero in wall precision"};
+            return {StatusCode::numerical_failure,
+                    "prescribed velocity step rounds to zero in wall precision"};
         impl_->trial = impl_->evaluate(elapsed, time, dt);
         return {};
     } catch (const std::bad_alloc&) {
@@ -159,6 +161,8 @@ void PrescribedMotion::commit() noexcept {
     }
 }
 
-void PrescribedMotion::discard() noexcept { impl_->trial.reset(); }
+void PrescribedMotion::discard() noexcept {
+    impl_->trial.reset();
+}
 
-} // namespace nexora::app
+}  // namespace nexora::app

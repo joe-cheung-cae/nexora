@@ -1,8 +1,7 @@
-#include <methods/reference/State.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <methods/reference/State.hpp>
 #include <type_traits>
 #include <utility>
 
@@ -16,8 +15,8 @@ Status invalid_argument(const char* message) {
 }
 
 template <class Exec, class ReadView, class WriteView>
-bool relaxation(const Exec& exec, real factor, const ReadView& x,
-                const ReadView& q, const WriteView& tx, const WriteView& tq) {
+bool relaxation(const Exec& exec, real factor, const ReadView& x, const ReadView& q,
+                const WriteView& tx, const WriteView& tq) {
     static_assert(Kokkos::is_view<ReadView>::value && Kokkos::is_view<WriteView>::value);
     static_assert(ReadView::rank() == 1 && WriteView::rank() == 1);
     static_assert(std::is_same_v<typename ReadView::value_type, const real> &&
@@ -36,13 +35,15 @@ bool relaxation(const Exec& exec, real factor, const ReadView& x,
             tq(j) = q(j) + d;
             if (!Kokkos::isfinite(tq(j)))
                 ++invalid;
-        }, invalid_count);
+        },
+        invalid_count);
     return invalid_count == 0;
 }
 
 template <class T>
-using HostInput = Kokkos::View<const T*, Kokkos::HostSpace, Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
-} // namespace
+using HostInput =
+    Kokkos::View<const T*, Kokkos::HostSpace, Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+}  // namespace
 
 State::State(Config config) : config_(std::move(config)) {}
 
@@ -76,7 +77,8 @@ Result<AllocationSize> validate_initial_fields(const Config& config, ConfigField
     if (config.ids.size() != config.q.size())
         return invalid(ConfigField::q, bad_shape);
     if (config.ids.size() > std::numeric_limits<LocalIndex>::max()) {
-        return Status{StatusCode::resource_exhausted, "reference entity count exceeds local index capacity"};
+        return Status{StatusCode::resource_exhausted,
+                      "reference entity count exceeds local index capacity"};
     }
     auto sorted = config.ids;
     std::sort(sorted.begin(), sorted.end());
@@ -91,8 +93,7 @@ Result<AllocationSize> validate_initial_fields(const Config& config, ConfigField
             return invalid(ConfigField::q, nonfinite_values);
     }
     const auto n = config.ids.size();
-    return AllocationSize{n * sizeof(std::uint64_t),
-                          2 * n * sizeof(real) + sizeof(std::uint64_t)};
+    return AllocationSize{n * sizeof(std::uint64_t), 2 * n * sizeof(real) + sizeof(std::uint64_t)};
 }
 
 Status State::preflight_initialize() const {
@@ -111,8 +112,8 @@ void State::initialize(double time, const Kokkos::Serial& exec) {
     EntityIds ids(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "reference.ids"), n);
     Values x(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "reference.accepted.x"), n);
     Values q(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "reference.accepted.q"), n);
-    History history(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing,
-                                       "reference.accepted.history"), 1);
+    History history(
+        Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "reference.accepted.history"), 1);
     Kokkos::deep_copy(exec, history, config_.history_seed);
     // The config retains all three host buffers until the instance completes the copies.
     Kokkos::deep_copy(exec, ids, HostInput<std::uint64_t>(config_.ids.data(), n));
@@ -160,15 +161,15 @@ Result<std::size_t> State::preflight_step(const TimeInterval& i) const {
     return 2 * accepted_x_.extent(0) * sizeof(real) + sizeof(std::uint64_t);
 }
 
-Status State::evaluate(const Kokkos::Serial& exec, real factor,
-                        const ConstValues& x, const ConstValues& q,
-                        const Values& next_x, const Values& next_q,
-                        const History& history, std::uint64_t sequence) {
+Status State::evaluate(const Kokkos::Serial& exec, real factor, const ConstValues& x,
+                       const ConstValues& q, const Values& next_x, const Values& next_q,
+                       const History& history, std::uint64_t sequence) {
     if (!relaxation(exec, factor, x, q, next_x, next_q))
         return {StatusCode::numerical_failure, "reference step produced nonfinite values"};
     // Unsigned modular arithmetic is intentional in this history fixture.
-    Kokkos::parallel_for("reference.history", Kokkos::RangePolicy<Kokkos::Serial>(exec, 0, 1),
-                         KOKKOS_LAMBDA(const int) { history(0) = 33 * history(0) + sequence; });
+    Kokkos::parallel_for(
+        "reference.history", Kokkos::RangePolicy<Kokkos::Serial>(exec, 0, 1),
+        KOKKOS_LAMBDA(const int) { history(0) = 33 * history(0) + sequence; });
     exec.fence("reference candidate ready");
     return {};
 }
@@ -222,4 +223,4 @@ Snapshot State::snapshot() const {
     out.q_descriptor_ = field_descriptor(Field::q, FieldAccess::read);
     return out;
 }
-} // namespace nexora::reference
+}  // namespace nexora::reference

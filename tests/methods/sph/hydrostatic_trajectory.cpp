@@ -1,5 +1,3 @@
-#include "hydrostatic_tank_fixture.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -13,6 +11,8 @@
 #include <string_view>
 #include <system_error>
 
+#include "hydrostatic_tank_fixture.hpp"
+
 namespace {
 using namespace nexora;
 using namespace sph_test;
@@ -25,12 +25,13 @@ constexpr auto steps_csv = "steps.csv", frames_csv = "frames.csv";
 constexpr auto profiles_csv = "profiles.csv", crossings_csv = "crossings.csv";
 
 class OutputClaim {
-public:
+   public:
     explicit OutputClaim(const std::filesystem::path& path)
         : marker_(path / ".nexora-tank-trajectory") {
         std::filesystem::create_directories(path);
         if (!std::filesystem::create_directory(marker_))
-            throw std::runtime_error("tank trajectory output is already reserved in " + path.string());
+            throw std::runtime_error("tank trajectory output is already reserved in " +
+                                     path.string());
     }
 
     ~OutputClaim() {
@@ -41,7 +42,7 @@ public:
     OutputClaim(const OutputClaim&) = delete;
     OutputClaim& operator=(const OutputClaim&) = delete;
 
-private:
+   private:
     std::filesystem::path marker_;
 };
 
@@ -140,12 +141,14 @@ void run(int n, const std::filesystem::path& path) {
         fail("initialize tank: ", status);
 
     auto steps =
-        csv(path / steps_csv, "n,step,time,dt,cfl_bound,pressure_rms,speed_rms,speed_max,in_tank,"
-                              "unique_any,x_min,x_max,y_min,y_max,bottom,controlled_bytes,net_acceleration_rms");
-    auto frames =
-        csv(path / frames_csv, "n,step,time,id,x,y,z,density,pressure,speed,crossed,mass,ap_x,ap_y,ap_z");
-    auto profiles = csv(path / profiles_csv,
-                        "n,step,time,bin,count,mass,mean_pressure,mean_reference_pressure,net_acceleration_rms");
+        csv(path / steps_csv,
+            "n,step,time,dt,cfl_bound,pressure_rms,speed_rms,speed_max,in_tank,"
+            "unique_any,x_min,x_max,y_min,y_max,bottom,controlled_bytes,net_acceleration_rms");
+    auto frames = csv(path / frames_csv,
+                      "n,step,time,id,x,y,z,density,pressure,speed,crossed,mass,ap_x,ap_y,ap_z");
+    auto profiles = csv(
+        path / profiles_csv,
+        "n,step,time,bin,count,mass,mean_pressure,mean_reference_pressure,net_acceleration_rms");
     auto events = csv(path / crossings_csv, "n,step,time,id,face,fraction,x,y,z");
     Crossings crossings(tank.fluid.size());
     std::size_t frame = 0;
@@ -171,10 +174,11 @@ void run(int n, const std::filesystem::path& path) {
             const auto& ap = row.pressure_acceleration;
             const double acceleration = std::hypot(ap[0], ap[1], double(ap[2]) - g);
             const double speed = std::hypot(v[0], v[1], v[2]);
-            const double rho0 = eos.reference_density, sound_speed = eos.sound_speed, gamma = eos.gamma;
-            const double reference = rho0 * sound_speed * sound_speed / gamma *
-                                     std::expm1(gamma / (gamma - 1) *
-                                                std::log1p(std::max(0., depth_term(x[2]))));
+            const double rho0 = eos.reference_density, sound_speed = eos.sound_speed,
+                         gamma = eos.gamma;
+            const double reference =
+                rho0 * sound_speed * sound_speed / gamma *
+                std::expm1(gamma / (gamma - 1) * std::log1p(std::max(0., depth_term(x[2]))));
             if (!std::isfinite(rho) || !std::isfinite(p) || !std::isfinite(speed) ||
                 !std::isfinite(acceleration) ||
                 !std::all_of(x.begin(), x.end(), [](double c) { return std::isfinite(c); }))
@@ -197,8 +201,8 @@ void run(int n, const std::filesystem::path& path) {
                 bin.net_acceleration_sum += acceleration_moment;
             }
             if (save)
-                frames << n << ',' << step << ',' << time << ',' << id << ',' << x[0] << ','
-                       << x[1] << ',' << x[2] << ',' << rho << ',' << p << ',' << speed << ','
+                frames << n << ',' << step << ',' << time << ',' << id << ',' << x[0] << ',' << x[1]
+                       << ',' << x[2] << ',' << rho << ',' << p << ',' << speed << ','
                        << (crossings.crossed[id - 1] != 0) << ',' << mass << ',' << ap[0] << ','
                        << ap[1] << ',' << ap[2] << '\n';
         }));
@@ -207,8 +211,7 @@ void run(int n, const std::filesystem::path& path) {
         steps << n << ',' << step << ',' << time << ',' << dt << ',' << bound << ','
               << std::sqrt(error_sum / mass_sum) << ',' << std::sqrt(speed_sum / mass_sum) << ','
               << max_speed << ',' << inside << ',' << crossings.unique_any;
-        for (auto count : crossings.unique)
-            steps << ',' << count;
+        for (auto count : crossings.unique) steps << ',' << count;
         steps << ',' << participant.resource_usage().controlled_bytes << ','
               << std::sqrt(net_acceleration_sum / mass_sum) << std::endl;
         if (save) {
@@ -243,7 +246,7 @@ void run(int n, const std::filesystem::path& path) {
     frames.close();
     events.close();
 }
-} // namespace
+}  // namespace
 
 int main(int argc, char** argv) {
     if (argc != 3) {

@@ -43,7 +43,7 @@ struct FieldDescriptor {
     std::string time_level;
     std::string stage;
     FieldOwnership ownership{FieldOwnership::owned};
-    FieldAccess access{FieldAccess::read}; // Maximum declared access, not a lease.
+    FieldAccess access{FieldAccess::read};  // Maximum declared access, not a lease.
     MeasureSemantics measure{MeasureSemantics::point_value};
     Status validate() const {
         if (name.empty())
@@ -66,4 +66,4 @@ struct FieldDescriptor {
         return {};
     }
 };
-} // namespace nexora
+}  // namespace nexora

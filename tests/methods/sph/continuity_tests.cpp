@@ -1,7 +1,7 @@
-#include "cell_grid_oracle.hpp"
+#include <gtest/gtest.h>
+
 #include <algorithm>
 #include <cmath>
-#include <gtest/gtest.h>
 #include <iomanip>
 #include <limits>
 #include <methods/sph/Continuity3D.hpp>
@@ -10,6 +10,8 @@
 #include <participants/sph/WcsphParticipant3D.hpp>
 #include <sstream>
 #include <vector>
+
+#include "cell_grid_oracle.hpp"
 
 namespace {
 using namespace nexora;
@@ -23,8 +25,8 @@ sph::Values initial_density(std::initializer_list<real> entries) {
 
 std::vector<sph::CommittedRow3D> committed_rows(sph::WcsphParticipant3D& participant) {
     std::vector<sph::CommittedRow3D> rows;
-    const auto status = participant.visit_committed_rows(
-        [&](sph::CommittedRow3D row) { rows.push_back(row); });
+    const auto status =
+        participant.visit_committed_rows([&](sph::CommittedRow3D row) { rows.push_back(row); });
     EXPECT_TRUE(status.ok()) << status.message();
     return rows;
 }
@@ -43,8 +45,8 @@ TEST(SphVerlet, SourceCapacityPrecedesOwnershipAndWallCapture) {
         if (empty_group)
             walls.push_back({0, {}, std::nullopt});
         walls.push_back({1, oversized, std::nullopt});
-        sph::WcsphParticipant3D participant(fluid.get(), 1, {{1, 1, 1}, .5},
-                                           velocity, density, std::move(walls));
+        sph::WcsphParticipant3D participant(fluid.get(), 1, {{1, 1, 1}, .5}, velocity, density,
+                                            std::move(walls));
         const auto failure = participant.initialize(0);
         EXPECT_EQ(failure.code(), StatusCode::resource_exhausted);
         EXPECT_EQ(failure.message(), "WCSPH source count exceeds capacity");
@@ -57,8 +59,9 @@ TEST(SphVerlet, FluidExtentValidationPrecedesSourceCapacity) {
     const std::uint64_t id = 21;
     sph::FixedWallParticles3D oversized;
     oversized.ids = decltype(oversized.ids)(&id, std::numeric_limits<LocalIndex>::max());
-    sph::WcsphParticipant3D participant(fluid.get(), 1, {{1, 1, 1}, .5}, {}, {},
-                                       std::vector<sph::SphBoundary::WallGroupInput3D>{{1, oversized, std::nullopt}});
+    sph::WcsphParticipant3D participant(
+        fluid.get(), 1, {{1, 1, 1}, .5}, {}, {},
+        std::vector<sph::SphBoundary::WallGroupInput3D>{{1, oversized, std::nullopt}});
     const auto failure = participant.initialize(0);
     EXPECT_EQ(failure.code(), StatusCode::invalid_argument);
     EXPECT_EQ(failure.message(), "WCSPH fluid field extents disagree");
@@ -90,7 +93,8 @@ TEST(SphVerletOperators, KickDriftWritesOwnedSlotsAndPreservesHalfStepFormula) {
         EXPECT_EQ(position(1, axis), real{-19});
     }
     Kokkos::deep_copy(exec, position, real{-19});
-    sph::central_difference_step::drift_positions(exec, grid, velocity, acceleration, .25, position, {});
+    sph::central_difference_step::drift_positions(exec, grid, velocity, acceleration, .25, position,
+                                                  {});
     for (int axis = 0; axis < 3; ++axis) {
         EXPECT_EQ(position(0, axis), expected_position[axis]);
         EXPECT_EQ(position(1, axis), real{-19});
@@ -128,7 +132,8 @@ TEST(SphVerletOperators, StepRejectsPositionOverflowAtGridBoundary) {
         velocity(0, 0) = overflow_half ? 0 : std::numeric_limits<real>::max() / 4;
         acceleration(0, 0) = overflow_half ? std::numeric_limits<real>::max() : 0;
         const double dt = overflow_half ? 4 : 8;
-        sph::central_difference_step::drift_positions(exec, grid, velocity, acceleration, dt, position, {});
+        sph::central_difference_step::drift_positions(exec, grid, velocity, acceleration, dt,
+                                                      position, {});
         EXPECT_FALSE(std::isfinite(position(0, 0)));
         EXPECT_EQ(grid.update_positions(exec, position, 1).status().code(),
                   StatusCode::invalid_argument);
@@ -140,10 +145,10 @@ TEST(SphVerlet, UniformAccelerationMatchesBallisticTrajectory) {
     constexpr std::array<real, 3> position{1, .5, .25}, initial_velocity{2, -1, .5};
     const Fields fields({{position, 1, 11, 0}});
     sph::Velocity3D velocity("test.velocity", 1);
-    for (int axis = 0; axis < 3; ++axis)
-        velocity(0, axis) = initial_velocity[axis];
+    for (int axis = 0; axis < 3; ++axis) velocity(0, axis) = initial_velocity[axis];
     const sph::WcsphVerletParameters parameters{{1, 1, 1}, 1, {4, 2, -2}};
-    sph::WcsphParticipant3D participant(fields.get(), 1, parameters, velocity, initial_density({1}));
+    sph::WcsphParticipant3D participant(fields.get(), 1, parameters, velocity,
+                                        initial_density({1}));
     Simulation sim(participant);
     ASSERT_TRUE(sim.initialize().ok());
     double t = 0;
@@ -160,7 +165,8 @@ TEST(SphVerlet, UniformAccelerationMatchesBallisticTrajectory) {
         EXPECT_EQ(row.pressure_acceleration, (std::array<real, 3>{}));
         for (int axis = 0; axis < 3; ++axis) {
             const double g = parameters.gravity[axis];
-            EXPECT_EQ(row.position[axis], position[axis] + initial_velocity[axis] * t + .5 * g * t * t);
+            EXPECT_EQ(row.position[axis],
+                      position[axis] + initial_velocity[axis] * t + .5 * g * t * t);
             EXPECT_EQ(row.velocity[axis], initial_velocity[axis] + g * t);
         }
     }
@@ -172,7 +178,8 @@ TEST(SphVerlet, PositionOverflowPreservesRowsAndAllowsShorterRetry) {
     const sph::Velocity3D velocity("test.velocity", 1);
     constexpr real gravity = std::numeric_limits<real>::max();
     const sph::WcsphVerletParameters parameters{{1, 1, 1}, 1, {gravity, 0, 0}, 8};
-    sph::WcsphParticipant3D participant(fields.get(), 1, parameters, velocity, initial_density({1}));
+    sph::WcsphParticipant3D participant(fields.get(), 1, parameters, velocity,
+                                        initial_density({1}));
     ASSERT_TRUE(participant.initialize(0).ok());
     const auto before = committed_rows(participant);
     ASSERT_EQ(before.size(), 1u);
@@ -224,9 +231,15 @@ TEST(SphContinuity, NonfiniteDensityRateRejectsCandidate) {
 TEST(SphContinuity, CurrentRateSamplesOnlyContributingWalls) {
     Kokkos::Serial exec;
     const real tiny = std::numeric_limits<real>::denorm_min();
-    Fields fields({{{0, 0, 0}, 1, 10, 0}, {{0, 0, 0}, 1, 11, 1}, {{2, 0, 0}, 1, 12, 1},
-                   {{10, 0, 0}, 1, 20, 0}, {{10.5, 0, 0}, 1, 21, 0}, {{11, 0, 0}, 1, 22, 1},
-                   {{20, 0, 0}, 1, 30, 0}, {{0, 10, 0}, 1, 40, 0}, {{tiny, 10, 0}, 1, 41, 1}});
+    Fields fields({{{0, 0, 0}, 1, 10, 0},
+                   {{0, 0, 0}, 1, 11, 1},
+                   {{2, 0, 0}, 1, 12, 1},
+                   {{10, 0, 0}, 1, 20, 0},
+                   {{10.5, 0, 0}, 1, 21, 0},
+                   {{11, 0, 0}, 1, 22, 1},
+                   {{20, 0, 0}, 1, 30, 0},
+                   {{0, 10, 0}, 1, 40, 0},
+                   {{tiny, 10, 0}, 1, 41, 1}});
     const auto grid = checked(sph::CellGrid::build(exec, fields.get(), 128));
     const auto& query = grid.neighbors();
     const auto& ids = query.fields().ids;
@@ -253,7 +266,8 @@ TEST(SphContinuity, CurrentRateSamplesOnlyContributingWalls) {
         return true;
     };
     ASSERT_TRUE(sph::evaluate_density_rate_3d(exec, query, velocity, slot_to_row, rate,
-                                             wall_velocity, ready, std::cref(write)).ok());
+                                              wall_velocity, ready, std::cref(write))
+                    .ok());
     // The displacement of wall 41 squares to zero. Both contributing fluid rows reuse wall 22.
     EXPECT_EQ(read_walls, (std::vector<std::uint64_t>{22}));
     for (std::size_t slot = 0; slot < ids.extent(0); ++slot)
@@ -272,7 +286,8 @@ TEST(SphCentralDifferenceOperators, ExtremeStepRatiosPreserveRepresentableDensit
     sph::Values rate("test.density_rate", 1), previous_rate("test.previous_rate", 1);
     sph::Values next_density("test.next_density", 1);
     const auto advance = [&](real dt, real previous_dt) {
-        return sph::central_difference_step::advance_density(exec, {}, {}, density, rate, {}, previous_rate,
+        return sph::central_difference_step::advance_density(
+            exec, {}, {}, density, rate, {}, previous_rate,
             {TimeScheme3D::adams_bashforth, dt, previous_dt}, next_density);
     };
 
@@ -400,7 +415,8 @@ TEST(SphContinuity, CrossingParticlesPreserveUnequalMassAndDensityById) {
     velocity(0, 0) = -1;
     velocity(1, 0) = 1;
     const sph::WcsphVerletParameters parameters{{2, real{.001}, 1}, 1};
-    sph::WcsphParticipant3D participant(fields.get(), 16, parameters, velocity, initial_density({2, 8}));
+    sph::WcsphParticipant3D participant(fields.get(), 16, parameters, velocity,
+                                        initial_density({2, 8}));
     Simulation sim(participant);
     ASSERT_TRUE(sim.initialize().ok());
 
@@ -434,7 +450,6 @@ TEST(SphContinuity, NonpositiveCandidateDensityPreservesAcceptedRows) {
     Simulation sim(participant);
     ASSERT_TRUE(sim.initialize().ok());
 
-
     const auto before = committed_rows(participant);
     ASSERT_EQ(before.size(), 2u);
     const auto bound = participant.time_constraint().maximum_step;
@@ -457,4 +472,4 @@ TEST(SphContinuity, NonpositiveCandidateDensityPreservesAcceptedRows) {
     EXPECT_EQ(participant.resource_usage().controlled_bytes, 0u);
 }
 
-} // namespace
+}  // namespace

@@ -1,8 +1,4 @@
 #include <Kokkos_Core.hpp>
-#include <fixed_csr/Participant.hpp>
-#include <fixed_csr/sph_fixture.hpp>
-#include <nexora/simulation/Simulation.hpp>
-
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -11,9 +7,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <fixed_csr/Participant.hpp>
+#include <fixed_csr/sph_fixture.hpp>
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <nexora/simulation/Simulation.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -33,8 +32,9 @@ using Milliseconds = std::chrono::duration<double, std::milli>;
 
 constexpr std::size_t samples = 3;
 constexpr std::size_t default_clusters = 262144;
-constexpr std::size_t max_clusters = 524288; // Keeps translated half-integer positions exact.
-constexpr std::size_t max_benchmark_view_bytes = 512 * 1024 * 1024; // Allows max_clusters on double.
+constexpr std::size_t max_clusters = 524288;  // Keeps translated half-integer positions exact.
+constexpr std::size_t max_benchmark_view_bytes =
+    512 * 1024 * 1024;  // Allows max_clusters on double.
 constexpr LocalIndex long_degree = 4096;
 constexpr std::uint64_t id_stride = 100;
 constexpr double step = 0.125;
@@ -48,7 +48,8 @@ void require(const Status& status) {
         throw std::runtime_error(status.message());
 }
 
-template <class T> T require(Result<T> result) {
+template <class T>
+T require(Result<T> result) {
     require(result.status());
     return std::move(result).value();
 }
@@ -81,8 +82,9 @@ struct Observer {
                          std::uint64_t bytes) noexcept;
     static void deallocate(Kokkos::Tools::SpaceHandle, const char*, const void* ptr,
                            std::uint64_t bytes) noexcept;
-    static void copy(Kokkos::Tools::SpaceHandle, const char*, const void*, Kokkos::Tools::SpaceHandle,
-                     const char*, const void*, std::uint64_t bytes) noexcept;
+    static void copy(Kokkos::Tools::SpaceHandle, const char*, const void*,
+                     Kokkos::Tools::SpaceHandle, const char*, const void*,
+                     std::uint64_t bytes) noexcept;
     static void begin_fence(const char*, std::uint32_t, std::uint64_t* id) noexcept;
     static void end_fence(std::uint64_t id) noexcept;
 };
@@ -116,8 +118,9 @@ void Observer::deallocate(Kokkos::Tools::SpaceHandle, const char*, const void* p
     ++observed->counts[observed->phase].deallocations;
 }
 
-void Observer::copy(Kokkos::Tools::SpaceHandle, const char*, const void*, Kokkos::Tools::SpaceHandle,
-                    const char*, const void*, std::uint64_t bytes) noexcept {
+void Observer::copy(Kokkos::Tools::SpaceHandle, const char*, const void*,
+                    Kokkos::Tools::SpaceHandle, const char*, const void*,
+                    std::uint64_t bytes) noexcept {
     auto& counts = observed->counts[observed->phase];
     ++counts.deep_copies;
     counts.copy_bytes += bytes;
@@ -189,7 +192,8 @@ Config large_config(std::size_t clusters) {
         for (std::size_t column = 0; column < fixture::column_ids.size(); ++column) {
             config.column_ids.emplace_back(id_base + fixture::column_ids[column]);
             config.positions.push_back(origin + static_cast<real>(fixture::positions[column]));
-            config.masses.push_back(mass_scale(cluster) * static_cast<real>(fixture::masses[column]));
+            config.masses.push_back(mass_scale(cluster) *
+                                    static_cast<real>(fixture::masses[column]));
             config.ghost.push_back(fixture::ghost[column]);
             config.boundary.push_back(fixture::boundary[column]);
         }
@@ -248,8 +252,8 @@ void verify(const Snapshot& state, std::size_t clusters, std::size_t rows, std::
         const auto particle = initial % fixture::row_ids.size();
         const bool long_row = clusters > 0 && group == clusters;
         const auto id_base = clusters > 0 ? id_stride * (group + 1) : 0;
-        const auto expected_id = long_row ? long_row_id(clusters)
-                                          : id_base + fixture::row_ids[particle];
+        const auto expected_id =
+            long_row ? long_row_id(clusters) : id_base + fixture::row_ids[particle];
         check(state.row_id(row) == expected_id, "unexpected SPH row ID or order");
 
         long double expected = 0;
@@ -270,24 +274,23 @@ void verify(const Snapshot& state, std::size_t clusters, std::size_t rows, std::
             expected = static_cast<long double>(numerator) * scale / fixture::denominator;
         }
         const real result = state.density(row);
-        check(std::abs(result - expected) <=
-                                          epsilon_multiplier * eps * std::abs(expected),
+        check(std::abs(result - expected) <= epsilon_multiplier * eps * std::abs(expected),
               "unexpected SPH density");
         if (before_reorder)
-            check(result == before_reorder->density(initial), "SPH reorder changed an accepted density");
+            check(result == before_reorder->density(initial),
+                  "SPH reorder changed an accepted density");
         rounded_sum += result;
     }
 
     // Bound the real reduction and the independent long-double reverse sum
     // separately by gamma_n for their respective accumulation precisions.
-    const long double nu = static_cast<long double>(rows - 1) *
-                           std::numeric_limits<real>::epsilon() / 2;
-    const long double reference_nu = static_cast<long double>(rows - 1) *
-                                     std::numeric_limits<long double>::epsilon() / 2;
-    const long double reference = clusters > 0
-                                      ? rounded_sum
-                                      : static_cast<long double>(fixture::sum_numerator) /
-                                            fixture::denominator;
+    const long double nu =
+        static_cast<long double>(rows - 1) * std::numeric_limits<real>::epsilon() / 2;
+    const long double reference_nu =
+        static_cast<long double>(rows - 1) * std::numeric_limits<long double>::epsilon() / 2;
+    const long double reference =
+        clusters > 0 ? rounded_sum
+                     : static_cast<long double>(fixture::sum_numerator) / fixture::denominator;
     const long double relative_tolerance =
         clusters > 0 ? (nu / (1 - nu) + reference_nu / (1 - reference_nu)) /
                            (1 - reference_nu / (1 - reference_nu))
@@ -305,7 +308,8 @@ struct Sample {
     std::size_t rows{}, columns{}, edges{}, payload_bytes{};
     real owned_density_sum{};
 
-    template <class Function> void measure(Phase phase, Function&& run) {
+    template <class Function>
+    void measure(Phase phase, Function&& run) {
         if (observed) {
             observed->enter(phase);
             run();
@@ -330,11 +334,10 @@ Sample run_sample(std::size_t clusters) {
     sample.rows = config.row_ids.size();
     sample.columns = config.column_ids.size();
     sample.edges = config.indices.size();
-    sample.payload_bytes = sample.rows * (sizeof(GlobalEntityId) + sizeof(real)) +
-                           sample.columns * (sizeof(GlobalEntityId) + 2 * sizeof(real) +
-                                             2 * sizeof(std::uint8_t)) +
-                           config.offsets.size() * sizeof(Offset) +
-                           sample.edges * sizeof(LocalIndex);
+    sample.payload_bytes =
+        sample.rows * (sizeof(GlobalEntityId) + sizeof(real)) +
+        sample.columns * (sizeof(GlobalEntityId) + 2 * sizeof(real) + 2 * sizeof(std::uint8_t)) +
+        config.offsets.size() * sizeof(Offset) + sample.edges * sizeof(LocalIndex);
 
     Participant participant(std::move(config), ParticipantId{1},
                             {.controlled_bytes = max_benchmark_view_bytes});
@@ -347,9 +350,7 @@ Sample run_sample(std::size_t clusters) {
             require(status);
         }
     };
-    sample.measure(initialize, [&] {
-        require_lifecycle(simulation.initialize());
-    });
+    sample.measure(initialize, [&] { require_lifecycle(simulation.initialize()); });
     Snapshot committed;
     sample.measure(advance, [&] {
         require_lifecycle(simulation.run(step));
@@ -368,8 +369,8 @@ Sample run_sample(std::size_t clusters) {
             for (std::size_t i = 0; i < sample.columns; ++i)
                 columns[i] = GlobalEntityId{committed.column_id(i)};
             std::ranges::reverse(rows);
-            std::ranges::rotate(
-                columns, columns.begin() + static_cast<std::ptrdiff_t>(sample.columns / 2));
+            std::ranges::rotate(columns,
+                                columns.begin() + static_cast<std::ptrdiff_t>(sample.columns / 2));
         } else {
             rows = fixture::strong_ids<GlobalEntityId>(fixture::reordered_rows);
             columns = fixture::strong_ids<GlobalEntityId>(fixture::reordered_columns);
@@ -402,15 +403,15 @@ Sample run_sample(std::size_t clusters) {
 
 void measure_case(std::string_view name, std::size_t clusters) {
     std::array<Sample, samples + 1> timings;
-    for (auto& sample : timings)
-        sample = run_sample(clusters);
+    for (auto& sample : timings) sample = run_sample(clusters);
 
     Observer observer;
     {
         const ScopedObservation profile(observer);
         run_sample(clusters);
     }
-    check(!observer.failed && !observer.fence_open && observer.live.empty() && observer.live_bytes == 0,
+    check(!observer.failed && !observer.fence_open && observer.live.empty() &&
+              observer.live_bytes == 0,
           "unpaired Kokkos profiling event");
 
     for (std::size_t run = 0; run <= samples; ++run) {
@@ -429,11 +430,13 @@ void measure_case(std::string_view name, std::size_t clusters) {
     for (std::size_t phase = 0; phase < phase_count; ++phase) {
         const auto& counts = observer.counts[phase];
         std::cout << "case=" << name << " profile_phase=" << phase_names[phase]
-                  << " allocations=" << counts.allocations << " allocation_bytes="
-                  << counts.allocation_bytes << " deallocations=" << counts.deallocations
+                  << " allocations=" << counts.allocations
+                  << " allocation_bytes=" << counts.allocation_bytes
+                  << " deallocations=" << counts.deallocations
                   << " peak_live_kokkos_bytes=" << counts.peak_live_bytes
-                  << " deep_copies=" << counts.deep_copies << " deep_copy_bytes=" << counts.copy_bytes
-                  << " fences=" << counts.fences << " observed_fence_ms=" << counts.fence_ms << '\n';
+                  << " deep_copies=" << counts.deep_copies
+                  << " deep_copy_bytes=" << counts.copy_bytes << " fences=" << counts.fences
+                  << " observed_fence_ms=" << counts.fence_ms << '\n';
     }
 }
 
@@ -443,22 +446,25 @@ std::size_t parse_clusters(int argc, char* argv[]) {
     check(argc == 2, "usage: nexora_sph_benchmark [cluster_count]");
     const std::string_view argument(argv[1]);
     std::size_t clusters{};
-    const auto result = std::from_chars(argument.data(), argument.data() + argument.size(), clusters);
+    const auto result =
+        std::from_chars(argument.data(), argument.data() + argument.size(), clusters);
     check(result.ec == std::errc{} && result.ptr == argument.data() + argument.size() &&
               clusters > 0 && clusters <= max_clusters,
           "cluster_count must be between 1 and 524288");
     return clusters;
 }
 
-} // namespace
+}  // namespace
 
 int main(int argc, char* argv[]) {
     try {
         const auto clusters = parse_clusters(argc, argv);
-        for (const auto* name : {"KOKKOS_TOOLS_LIBS", "KOKKOS_PROFILE_LIBRARY", "KOKKOS_TOOLS_LIBRARY"}) {
+        for (const auto* name :
+             {"KOKKOS_TOOLS_LIBS", "KOKKOS_PROFILE_LIBRARY", "KOKKOS_TOOLS_LIBRARY"}) {
             const auto* value = std::getenv(name);
             if (value && *value)
-                throw std::runtime_error(std::string("external Kokkos profiling library set by ") + name);
+                throw std::runtime_error(std::string("external Kokkos profiling library set by ") +
+                                         name);
         }
         Kokkos::Tools::Experimental::set_request_tool_settings_callback(
             [](std::uint32_t, Kokkos::Tools::Experimental::ToolSettings* settings) {
