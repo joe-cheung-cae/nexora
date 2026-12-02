@@ -1,12 +1,11 @@
-#include <nexora/core/Version.hpp>
 #include <Kokkos_Core.hpp>
+#include <iostream>
+#include <nexora/core/Version.hpp>
+#include <optional>
+#include <string_view>
 
 #include "BuildInfo.hpp"
 #include "ReferenceCommand.hpp"
-
-#include <iostream>
-#include <optional>
-#include <string_view>
 
 #if defined(_MSVC_LANG)
 constexpr long cxx_language = _MSVC_LANG;
@@ -48,8 +47,8 @@ void inspect_build() {
               << "cmake_version=" << cmake_version << '\n'
               << "configuration=" << NEXORA_CONFIGURATION << '\n'
               << "cpu_execution=kokkos_serial\n"
-              << "kokkos_version=" << KOKKOS_VERSION_MAJOR << '.' << KOKKOS_VERSION_MINOR
-              << '.' << KOKKOS_VERSION_PATCH << '\n'
+              << "kokkos_version=" << KOKKOS_VERSION_MAJOR << '.' << KOKKOS_VERSION_MINOR << '.'
+              << KOKKOS_VERSION_PATCH << '\n'
               << "kokkos_execution_space=" << Kokkos::DefaultExecutionSpace::name() << '\n'
               << "cuda_smoke=" << (NEXORA_HAS_CUDA ? "on" : "off") << '\n'
               << "mpi_smoke=" << (NEXORA_HAS_MPI ? "on" : "off") << '\n';
@@ -58,7 +57,7 @@ void inspect_build() {
 #endif
 }
 
-} // namespace
+}  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2) {

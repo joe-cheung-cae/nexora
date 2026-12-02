@@ -1,6 +1,7 @@
+#include <unordered_set>
+
 #include "CsrAdjacency.hpp"
 #include "Permutation.hpp"
-#include <unordered_set>
 
 namespace nexora::detail {
 Status EntityNamespace::validate() const {
@@ -27,19 +28,20 @@ Status EntityOrder::validate_unique(const id_view_type& ids) {
     unique.reserve(ids.extent(0));
     for (std::size_t i = 0; i < ids.extent(0); ++i)
         if (!unique.insert(ids(i)).second)
-            return {StatusCode::invalid_argument, "entity IDs must be unique within their namespace"};
+            return {StatusCode::invalid_argument,
+                    "entity IDs must be unique within their namespace"};
     return {};
 }
 
-Result<EntityOrder> EntityOrder::create(const Kokkos::Serial& exec, EntityNamespace entity_namespace,
-                                       LayoutVersion layout, std::span<const GlobalEntityId> ids) {
+Result<EntityOrder> EntityOrder::create(const Kokkos::Serial& exec,
+                                        EntityNamespace entity_namespace, LayoutVersion layout,
+                                        std::span<const GlobalEntityId> ids) {
     if (auto status = validate_input(entity_namespace, ids.size()); !status.ok())
         return status;
     try {
         Kokkos::View<std::uint64_t*, Kokkos::HostSpace> copy(
             Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "entity_order.ids"), ids.size());
-        for (std::size_t i = 0; i < ids.size(); ++i)
-            copy(i) = ids[i].value();
+        for (std::size_t i = 0; i < ids.size(); ++i) copy(i) = ids[i].value();
         if (auto status = validate_unique(copy); !status.ok())
             return status;
         return EntityOrder(std::move(entity_namespace), layout, copy);
@@ -68,7 +70,8 @@ Result<Permutation> Permutation::between(const Kokkos::Serial& exec, const Entit
     if (!mapping.ok())
         return mapping.status();
     if (from.layout() == to.layout() && !from.same_order(to))
-        return Status{StatusCode::invalid_state, "changed entity order requires a different layout version"};
+        return Status{StatusCode::invalid_state,
+                      "changed entity order requires a different layout version"};
     return Permutation(std::move(mapping).value());
 }
 
@@ -81,23 +84,25 @@ Result<CsrAdjacency> CsrAdjacency::create(const Kokkos::Serial& exec, const Enti
     const auto capacity = checked_csr_bytes(rows.size(), indices.size());
     if (!capacity.ok())
         return capacity.status();
-    if (offsets.size() != rows.size() + 1 || offsets.front() != 0 || offsets.back() != indices.size())
-        return Status{StatusCode::invalid_argument, "CSR offsets shape, origin, or terminal offset is invalid"};
+    if (offsets.size() != rows.size() + 1 || offsets.front() != 0 ||
+        offsets.back() != indices.size())
+        return Status{StatusCode::invalid_argument,
+                      "CSR offsets shape, origin, or terminal offset is invalid"};
     for (std::size_t i = 1; i < offsets.size(); ++i)
         if (offsets[i] < offsets[i - 1])
-            return Status{StatusCode::invalid_argument, "CSR offsets are not bounded and nondecreasing"};
+            return Status{StatusCode::invalid_argument,
+                          "CSR offsets are not bounded and nondecreasing"};
     for (const auto index : indices)
         if (index >= columns.size())
-            return Status{StatusCode::invalid_argument, "CSR column index is outside the column entity order"};
+            return Status{StatusCode::invalid_argument,
+                          "CSR column index is outside the column entity order"};
     try {
         Kokkos::View<Offset*, Kokkos::HostSpace> offset_copy(
             Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "csr.offsets"), offsets.size());
         Kokkos::View<LocalIndex*, Kokkos::HostSpace> index_copy(
             Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "csr.indices"), indices.size());
-        for (std::size_t i = 0; i < offsets.size(); ++i)
-            offset_copy(i) = offsets[i];
-        for (std::size_t i = 0; i < indices.size(); ++i)
-            index_copy(i) = indices[i];
+        for (std::size_t i = 0; i < offsets.size(); ++i) offset_copy(i) = offsets[i];
+        for (std::size_t i = 0; i < indices.size(); ++i) index_copy(i) = indices[i];
         return CsrAdjacency(rows, columns, topology, offset_copy, index_copy);
     } catch (const std::bad_alloc&) {
         return Status{StatusCode::resource_exhausted, "cannot allocate CSR adjacency"};
@@ -120,8 +125,8 @@ Result<EntityOrder> EntityOrder::clone(const Kokkos::Serial& exec) const {
     }
 }
 
-Result<ReorderedCsr> CsrAdjacency::reorder(const Kokkos::Serial& exec,
-                                           const EntityOrder& rows, const EntityOrder& columns) const {
+Result<ReorderedCsr> CsrAdjacency::reorder(const Kokkos::Serial& exec, const EntityOrder& rows,
+                                           const EntityOrder& columns) const {
     try {
         auto row_map = Permutation::between(exec, rows_, rows);
         if (!row_map.ok())
@@ -129,7 +134,8 @@ Result<ReorderedCsr> CsrAdjacency::reorder(const Kokkos::Serial& exec,
         auto column_map = (&rows == &columns && rows_.ids().data() == columns_.ids().data() &&
                            rows_.layout() == columns_.layout() &&
                            rows_.entity_namespace() == columns_.entity_namespace())
-                              ? row_map : Permutation::between(exec, columns_, columns);
+                              ? row_map
+                              : Permutation::between(exec, columns_, columns);
         if (!column_map.ok())
             return column_map.status();
 
@@ -138,22 +144,26 @@ Result<ReorderedCsr> CsrAdjacency::reorder(const Kokkos::Serial& exec,
         const auto old_offsets = offsets_;
         const auto old_indices = indices_;
         Kokkos::View<Offset*, Kokkos::HostSpace> offsets(
-            Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "csr.offsets"), offsets_.extent(0));
+            Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "csr.offsets"),
+            offsets_.extent(0));
         Kokkos::View<LocalIndex*, Kokkos::HostSpace> indices(
-            Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "csr.indices"), indices_.extent(0));
+            Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "csr.indices"),
+            indices_.extent(0));
         using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
-        Kokkos::parallel_for("reorder CSR offsets", Policy(exec, 0, 1), KOKKOS_LAMBDA(std::size_t) {
-            offsets(0) = 0;
-            for (std::size_t i = 0; i < forward.extent(0); ++i) {
+        Kokkos::parallel_for(
+            "reorder CSR offsets", Policy(exec, 0, 1), KOKKOS_LAMBDA(std::size_t) {
+                offsets(0) = 0;
+                for (std::size_t i = 0; i < forward.extent(0); ++i) {
+                    const auto row = forward(i);
+                    offsets(i + 1) = offsets(i) + (old_offsets(row + 1) - old_offsets(row));
+                }
+            });
+        Kokkos::parallel_for(
+            "reorder CSR edges", Policy(exec, 0, rows.size()), KOKKOS_LAMBDA(std::size_t i) {
                 const auto row = forward(i);
-                offsets(i + 1) = offsets(i) + (old_offsets(row + 1) - old_offsets(row));
-            }
-        });
-        Kokkos::parallel_for("reorder CSR edges", Policy(exec, 0, rows.size()), KOKKOS_LAMBDA(std::size_t i) {
-            const auto row = forward(i);
-            for (Offset j = old_offsets(row); j < old_offsets(row + 1); ++j)
-                indices(offsets(i) + (j - old_offsets(row))) = inverse(old_indices(j));
-        });
+                for (Offset j = old_offsets(row); j < old_offsets(row + 1); ++j)
+                    indices(offsets(i) + (j - old_offsets(row))) = inverse(old_indices(j));
+            });
         exec.fence("reordered CSR ready");
         return ReorderedCsr{CsrAdjacency(rows, columns, topology_, offsets, indices),
                             std::move(row_map).value(), std::move(column_map).value()};
@@ -163,4 +173,4 @@ Result<ReorderedCsr> CsrAdjacency::reorder(const Kokkos::Serial& exec,
         return Status{StatusCode::execution_failure, "cannot reorder CSR"};
     }
 }
-} // namespace nexora::detail
+}  // namespace nexora::detail

@@ -17,7 +17,7 @@ struct FieldStamp {
     TimeStamp time{};
     double valid_from{};
     double valid_until{};
-    std::uint64_t storage_incarnation{}; // Zero until assigned to a storage binding.
+    std::uint64_t storage_incarnation{};  // Zero until assigned to a storage binding.
     bool accepted{};
 
     // Validate caller-supplied time at ingress. Bindings authenticate against
@@ -36,4 +36,4 @@ struct FieldStamp {
     friend bool operator==(const FieldStamp&, const FieldStamp&) = default;
 };
 
-} // namespace nexora
+}  // namespace nexora

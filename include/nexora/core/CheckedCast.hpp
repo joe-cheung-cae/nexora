@@ -4,7 +4,8 @@
 #include <nexora/core/Result.hpp>
 #include <type_traits>
 namespace nexora {
-template <class To, class From> Result<To> checked_integer_cast(From value) {
+template <class To, class From>
+Result<To> checked_integer_cast(From value) {
     static_assert(std::is_integral<To>::value && std::is_integral<From>::value,
                   "integer types required");
     static_assert(!std::is_same<To, bool>::value && !std::is_same<From, bool>::value,
@@ -24,4 +25,4 @@ template <class To, class From> Result<To> checked_integer_cast(From value) {
         return Status{StatusCode::invalid_argument, "integer conversion out of range"};
     return static_cast<To>(value);
 }
-} // namespace nexora
+}  // namespace nexora

@@ -1,12 +1,12 @@
 #pragma once
 
-#include "WcsphStep3D.hpp"
-
 #include <array>
 #include <functional>
 #include <memory>
 #include <nexora/participant/ParticipantIF.hpp>
 #include <optional>
+
+#include "WcsphStep3D.hpp"
 
 namespace nexora::sph {
 
@@ -34,7 +34,7 @@ struct WallValue3D {
 
 /// Synchronous participant that owns and publishes accepted 3D WCSPH state.
 class WcsphParticipant3D final : public ParticipantIF {
-  public:
+   public:
     using ResourceLimits = detail::ResourceBudget::Limits;
 
     // Initial velocity and density follow the all-owned fluid input order.
@@ -48,13 +48,18 @@ class WcsphParticipant3D final : public ParticipantIF {
                        ParticipantId id = ParticipantId{1}, ResourceLimits limits = {});
     WcsphParticipant3D(ParticleFields3D fluid, std::size_t max_cells,
                        WcsphVerletParameters parameters, Velocity3D::const_type initial_velocity,
-                       Values::const_type initial_density, std::vector<SphBoundary::WallGroupInput3D> walls,
+                       Values::const_type initial_density,
+                       std::vector<SphBoundary::WallGroupInput3D> walls,
                        ParticipantId id = ParticipantId{1}, ResourceLimits limits = {});
     WcsphParticipant3D(const WcsphParticipant3D&) = delete;
     WcsphParticipant3D& operator=(const WcsphParticipant3D&) = delete;
 
-    ParticipantId id() const noexcept override { return id_; }
-    std::vector<PortDescriptor> ports() const override { return {}; }
+    ParticipantId id() const noexcept override {
+        return id_;
+    }
+    std::vector<PortDescriptor> ports() const override {
+        return {};
+    }
 
     TimeConstraint time_constraint() const override;
     Status initialize(double initial_time) override;
@@ -63,9 +68,11 @@ class WcsphParticipant3D final : public ParticipantIF {
     Status visit_committed_rows(const std::function<void(CommittedRow3D)>& visit) const;
     Result<WallValue3D> read_committed_wall(std::uint64_t id) const;
     Status release_workspace();
-    detail::ResourceBudget::Usage resource_usage() const { return budget_.usage(); }
+    detail::ResourceBudget::Usage resource_usage() const {
+        return budget_.usage();
+    }
 
-  private:
+   private:
     friend struct WcsphTestAccess;
 
     Status initialize_at_finite_time(double time) override;
@@ -98,4 +105,4 @@ class WcsphParticipant3D final : public ParticipantIF {
     mutable bool active_{};
 };
 
-} // namespace nexora::sph
+}  // namespace nexora::sph

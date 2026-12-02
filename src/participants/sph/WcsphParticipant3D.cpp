@@ -59,7 +59,8 @@ FieldDescriptor velocity_field(FieldAccess access) {
     return field;
 }
 
-template <class View> auto owned_axes(const View& values) {
+template <class View>
+auto owned_axes(const View& values) {
     if constexpr (View::rank() == 1)
         return std::array{detail::FieldAxis{values.extent(0)}};
     else
@@ -89,23 +90,32 @@ View allocate(const Kokkos::Serial& exec, const char* label, std::size_t rows) {
 }
 
 struct ActiveScope {
-    explicit ActiveScope(bool& active) : active(active) { active = true; }
-    ~ActiveScope() { active = false; }
+    explicit ActiveScope(bool& active) : active(active) {
+        active = true;
+    }
+    ~ActiveScope() {
+        active = false;
+    }
     bool& active;
 };
 
-template <class View> std::array<real, 3> vector_at(const View& values, std::size_t row) {
+template <class View>
+std::array<real, 3> vector_at(const View& values, std::size_t row) {
     return {values(row, 0), values(row, 1), values(row, 2)};
 }
 
-} // namespace
+}  // namespace
 
 WcsphParticipant3D::WcsphParticipant3D(ParticleFields3D fluid, std::size_t max_cells,
                                        WcsphVerletParameters parameters,
                                        Velocity3D::const_type velocity, Values::const_type density,
                                        ParticipantId id, ResourceLimits limits)
-    : initial_(std::move(fluid)), max_cells_(max_cells), parameters_(parameters),
-      initial_velocity_(std::move(velocity)), initial_density_(std::move(density)), id_(id),
+    : initial_(std::move(fluid)),
+      max_cells_(max_cells),
+      parameters_(parameters),
+      initial_velocity_(std::move(velocity)),
+      initial_density_(std::move(density)),
+      id_(id),
       budget_(limits) {}
 
 WcsphParticipant3D::WcsphParticipant3D(ParticleFields3D fluid, std::size_t max_cells,
@@ -142,49 +152,50 @@ BindFields3D WcsphParticipant3D::bind_fields(WcsphState3D& candidate) const {
                 return require(std::move(storage));
             };
             switch (group) {
-            case FieldGroup3D::density: {
-                auto storage = reserve(1);
-                const auto values = allocate<Values>(*exec_, "sph.participant3d.density", rows);
-                {
-                    const auto grant = write_field(values, density_field(FieldAccess::overwrite),
-                                                   stamp);
-                    if (auto status = write({.density = grant.view()}); !status.ok())
-                        return status;
+                case FieldGroup3D::density: {
+                    auto storage = reserve(1);
+                    const auto values = allocate<Values>(*exec_, "sph.participant3d.density", rows);
+                    {
+                        const auto grant =
+                            write_field(values, density_field(FieldAccess::overwrite), stamp);
+                        if (auto status = write({.density = grant.view()}); !status.ok())
+                            return status;
+                    }
+                    auto field = read_field(Values::const_type(values),
+                                            density_field(FieldAccess::read), stamp);
+                    candidate.density_storage = std::move(storage);
+                    candidate.density.emplace(std::move(field));
+                    return {};
                 }
-                auto field = read_field(Values::const_type(values), density_field(FieldAccess::read),
-                                        stamp);
-                candidate.density_storage = std::move(storage);
-                candidate.density.emplace(std::move(field));
-                return {};
-            }
-            case FieldGroup3D::pressure: {
-                auto pressure_storage = reserve(1);
-                auto acceleration_storage = reserve(3);
-                const auto values = allocate<Values>(*exec_, "sph.participant3d.pressure", rows);
-                const auto force =
-                    allocate<Acceleration3D>(*exec_, "sph.participant3d.pressure_acceleration", rows);
-                {
-                    const auto pressure =
-                        write_field(values, pressure_field(FieldAccess::overwrite), stamp);
-                    const auto acceleration =
-                        write_field(force, acceleration_field(FieldAccess::overwrite), stamp);
-                    if (auto status = write({.pressure = pressure.view(),
-                                             .acceleration = acceleration.view()});
-                        !status.ok())
-                        return status;
+                case FieldGroup3D::pressure: {
+                    auto pressure_storage = reserve(1);
+                    auto acceleration_storage = reserve(3);
+                    const auto values =
+                        allocate<Values>(*exec_, "sph.participant3d.pressure", rows);
+                    const auto force = allocate<Acceleration3D>(
+                        *exec_, "sph.participant3d.pressure_acceleration", rows);
+                    {
+                        const auto pressure =
+                            write_field(values, pressure_field(FieldAccess::overwrite), stamp);
+                        const auto acceleration =
+                            write_field(force, acceleration_field(FieldAccess::overwrite), stamp);
+                        if (auto status = write(
+                                {.pressure = pressure.view(), .acceleration = acceleration.view()});
+                            !status.ok())
+                            return status;
+                    }
+                    auto pressure = read_field(Values::const_type(values),
+                                               pressure_field(FieldAccess::read), stamp);
+                    auto acceleration = read_field(Acceleration3D::const_type(force),
+                                                   acceleration_field(FieldAccess::read), stamp);
+                    candidate.pressure_storage = std::move(pressure_storage);
+                    candidate.acceleration_storage = std::move(acceleration_storage);
+                    candidate.pressure.emplace(std::move(pressure));
+                    candidate.acceleration.emplace(std::move(acceleration));
+                    return {};
                 }
-                auto pressure = read_field(Values::const_type(values),
-                                           pressure_field(FieldAccess::read), stamp);
-                auto acceleration = read_field(Acceleration3D::const_type(force),
-                                               acceleration_field(FieldAccess::read), stamp);
-                candidate.pressure_storage = std::move(pressure_storage);
-                candidate.acceleration_storage = std::move(acceleration_storage);
-                candidate.pressure.emplace(std::move(pressure));
-                candidate.acceleration.emplace(std::move(acceleration));
-                return {};
-            }
-            case FieldGroup3D::velocity:
-                break;
+                case FieldGroup3D::velocity:
+                    break;
             }
             auto storage = reserve(3);
             const auto values = allocate<Velocity3D>(*exec_, "sph.participant3d.velocity", rows);
@@ -232,8 +243,9 @@ Status WcsphParticipant3D::initialize_at_finite_time(double time) {
             auto& stamp = candidate->stamp;
             stamp.accepted = true;
             stamp.time.physical_time = stamp.valid_from = stamp.valid_until = time;
-            if (auto status = step_->initialize_state(initial_, initial_velocity_, initial_density_,
-                                                      initial_walls_, *candidate, bind_fields(*candidate));
+            if (auto status =
+                    step_->initialize_state(initial_, initial_velocity_, initial_density_,
+                                            initial_walls_, *candidate, bind_fields(*candidate));
                 !status.ok())
                 return status;
             accepted_ = std::move(candidate);
@@ -242,7 +254,8 @@ Status WcsphParticipant3D::initialize_at_finite_time(double time) {
             initial_density_ = {};
             decltype(initial_walls_){}.swap(initial_walls_);
             return {};
-        } NEXORA_SOLVER_CATCH(allocation_message, execution_message)
+        }
+        NEXORA_SOLVER_CATCH(allocation_message, execution_message)
     }();
     if (!result.ok()) {
         step_.reset();
@@ -262,23 +275,28 @@ Status WcsphParticipant3D::do_step(const TimeInterval& interval) {
         auto candidate = std::make_unique<WcsphState3D>();
         auto& stamp = candidate->stamp;
         stamp.accepted = true;
-        stamp.accepted_version = require(detail::checked_next_version(accepted_->stamp.accepted_version));
+        stamp.accepted_version =
+            require(detail::checked_next_version(accepted_->stamp.accepted_version));
         stamp.time = {interval.end, stamp.accepted_version.value(), 0, 0};
         stamp.valid_from = stamp.valid_until = interval.end;
-        if (auto status = step_->try_step(interval, *accepted_, *candidate, bind_fields(*candidate));
+        if (auto status =
+                step_->try_step(interval, *accepted_, *candidate, bind_fields(*candidate));
             !status.ok())
             return status;
-        // Transfer the old read leases with their allocations only after every trial operation succeeds.
+        // Transfer the old read leases with their allocations only after every trial operation
+        // succeeds.
         static_assert(std::is_nothrow_move_assignable_v<FluidTimeLevel3D>);
         static_cast<FluidTimeLevel3D&>(candidate->history) = std::move(*accepted_);
         accepted_ = std::move(candidate);
         return {};
-    } NEXORA_SOLVER_CATCH(allocation_message, execution_message)
+    }
+    NEXORA_SOLVER_CATCH(allocation_message, execution_message)
 }
 
 Status WcsphParticipant3D::finalize() {
     if (finalized_ || active_)
-        return {StatusCode::invalid_state, "3D SPH cannot finalize during an active operation or after closing"};
+        return {StatusCode::invalid_state,
+                "3D SPH cannot finalize during an active operation or after closing"};
     accepted_.reset();
     step_.reset();
     initial_ = {};
@@ -340,4 +358,4 @@ bool WcsphParticipant3D::idle_with_state() const {
     return accepted_ && !active_;
 }
 
-} // namespace nexora::sph
+}  // namespace nexora::sph

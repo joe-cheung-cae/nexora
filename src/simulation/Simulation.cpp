@@ -1,7 +1,6 @@
-#include <nexora/simulation/Simulation.hpp>
-
 #include <cmath>
 #include <limits>
+#include <nexora/simulation/Simulation.hpp>
 
 namespace nexora {
 namespace {
@@ -11,14 +10,18 @@ Status invalid_state(const char* message) {
 }
 
 class ActiveOperation {
-  public:
-    explicit ActiveOperation(bool& active) noexcept : active_(active) { active_ = true; }
-    ~ActiveOperation() { active_ = false; }
+   public:
+    explicit ActiveOperation(bool& active) noexcept : active_(active) {
+        active_ = true;
+    }
+    ~ActiveOperation() {
+        active_ = false;
+    }
 
     ActiveOperation(const ActiveOperation&) = delete;
     ActiveOperation& operator=(const ActiveOperation&) = delete;
 
-  private:
+   private:
     bool& active_;
 };
 
@@ -26,7 +29,7 @@ Status reject_reentry() {
     return invalid_state("simulation operation is already active");
 }
 
-} // namespace
+}  // namespace
 
 Simulation::Simulation(ParticipantIF& participant, double initial_time) noexcept
     : participant_(participant) {
@@ -103,4 +106,4 @@ Status Simulation::finalize() {
     return status;
 }
 
-} // namespace nexora
+}  // namespace nexora

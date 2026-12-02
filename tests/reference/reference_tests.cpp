@@ -1,8 +1,6 @@
-#include <Kokkos_Core.hpp>
 #include <gtest/gtest.h>
-#include <nexora/simulation/Simulation.hpp>
-#include <participants/reference/Participant.hpp>
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -11,7 +9,9 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <nexora/simulation/Simulation.hpp>
 #include <optional>
+#include <participants/reference/Participant.hpp>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -99,12 +99,12 @@ TEST(Reference, SuccessfulStepsPublishOnceAndRetainSnapshots) {
     const auto initial = snapshot(participant);
     ASSERT_TRUE(simulation.run(0.125, 1).ok());
     const auto first = snapshot(participant);
-    ASSERT_NO_FATAL_FAILURE(check_snapshot(first, config.ids, {0.75, 1.5, -3.0},
-                                           {0.25, 1.5, 4.0}, 2.125, 1));
+    ASSERT_NO_FATAL_FAILURE(
+        check_snapshot(first, config.ids, {0.75, 1.5, -3.0}, {0.25, 1.5, 4.0}, 2.125, 1));
     ASSERT_TRUE(simulation.run(0.125, 1).ok());
     const auto second = snapshot(participant);
-    ASSERT_NO_FATAL_FAILURE(check_snapshot(second, config.ids, {0.5625, 1.125, -2.25},
-                                           {0.4375, 1.875, 3.25}, 2.25, 2));
+    ASSERT_NO_FATAL_FAILURE(
+        check_snapshot(second, config.ids, {0.5625, 1.125, -2.25}, {0.4375, 1.875, 3.25}, 2.25, 2));
     ASSERT_NE(initial.x.data(), first.x.data());
     ASSERT_NE(first.x.data(), second.x.data());
     ASSERT_EQ(simulation.time().accepted_time, 2.25);
@@ -112,14 +112,14 @@ TEST(Reference, SuccessfulStepsPublishOnceAndRetainSnapshots) {
     ASSERT_TRUE(simulation.finalize().ok());
     ASSERT_EQ(participant.snapshot().status().code(), StatusCode::invalid_state);
     ASSERT_NO_FATAL_FAILURE(check_snapshot(initial, config.ids, config.x, config.q, 2.0, 0));
-    ASSERT_NO_FATAL_FAILURE(check_snapshot(first, config.ids, {0.75, 1.5, -3.0},
-                                           {0.25, 1.5, 4.0}, 2.125, 1));
+    ASSERT_NO_FATAL_FAILURE(
+        check_snapshot(first, config.ids, {0.75, 1.5, -3.0}, {0.25, 1.5, 4.0}, 2.125, 1));
 }
 
 TEST(Reference, LaterNumericalFailureKeepsCompletedStep) {
     const real large = std::numeric_limits<real>::max();
-    const Config config{{5, 12, 19}, {real{1}, large, real{-2}},
-                        {real{0}, large / real{2}, real{1}}, real{0.5}};
+    const Config config{
+        {5, 12, 19}, {real{1}, large, real{-2}}, {real{0}, large / real{2}, real{1}}, real{0.5}};
     Participant participant(config);
     Simulation simulation(participant);
     ASSERT_TRUE(simulation.initialize().ok());
@@ -130,7 +130,8 @@ TEST(Reference, LaterNumericalFailureKeepsCompletedStep) {
     ASSERT_EQ(simulation.time().accepted_time, 1.0);
     ASSERT_EQ(simulation.time().accepted_steps, 1);
     auto accepted = snapshot(participant);
-    ASSERT_NO_FATAL_FAILURE(check_snapshot(accepted, config.ids, {real{0.5}, large / real{2}, real{-1}},
+    ASSERT_NO_FATAL_FAILURE(check_snapshot(accepted, config.ids,
+                                           {real{0.5}, large / real{2}, real{-1}},
                                            {real{0.5}, large, real{0}}, 1.0, 1));
     ASSERT_EQ(accepted.history(0), 1);
     ASSERT_EQ(accepted.control.sequence, 1);
@@ -200,23 +201,28 @@ TEST(Reference, RejectUnrepresentableRealSteps) {
         ASSERT_NO_FATAL_FAILURE(check_snapshot(snapshot(participant), {0}, {1}, {0}, 0.0, 0));
         ASSERT_TRUE(participant.finalize().ok());
     };
-    ASSERT_NO_FATAL_FAILURE(reject(real{1}, float_denorm / 4.0)); // conversion to real becomes zero
     ASSERT_NO_FATAL_FAILURE(
-        reject(std::numeric_limits<real>::denorm_min(), float_max * 2.0)); // exceeds real max
+        reject(real{1}, float_denorm / 4.0));  // conversion to real becomes zero
     ASSERT_NO_FATAL_FAILURE(
-        reject(std::numeric_limits<real>::denorm_min(), 0.25)); // real dt*lambda underflows
+        reject(std::numeric_limits<real>::denorm_min(), float_max * 2.0));  // exceeds real max
+    ASSERT_NO_FATAL_FAILURE(
+        reject(std::numeric_limits<real>::denorm_min(), 0.25));  // real dt*lambda underflows
 }
 #endif
 
 TEST(Reference, AdvertisedTimeConstraintEndpointsAreUsable) {
-    const std::array lambdas{real{1}, std::numeric_limits<real>::denorm_min(),
-                             std::numeric_limits<real>::max(), real{0x1.8p-1}, real{0x1.34p126},
+    const std::array lambdas{real{1},
+                             std::numeric_limits<real>::denorm_min(),
+                             std::numeric_limits<real>::max(),
+                             real{0x1.8p-1},
+                             real{0x1.34p126},
                              real{0x1.06ee48p126}};
     for (const real lambda : lambdas) {
         SCOPED_TRACE(::testing::Message() << "lambda=" << std::hexfloat << lambda);
         Participant probe(Config{{0}, {1}, {0}, lambda});
         const TimeConstraint constraint = probe.time_constraint();
-        ASSERT_TRUE(constraint.available) << Participant::case_time_constraint(lambda).status().message();
+        ASSERT_TRUE(constraint.available)
+            << Participant::case_time_constraint(lambda).status().message();
         ASSERT_TRUE(std::isfinite(constraint.minimum_step));
         ASSERT_GT(constraint.minimum_step, 0.0);
         ASSERT_TRUE(std::isfinite(constraint.maximum_step));
@@ -224,7 +230,8 @@ TEST(Reference, AdvertisedTimeConstraintEndpointsAreUsable) {
         ASSERT_LE(constraint.minimum_step, constraint.maximum_step);
         if (lambda == std::numeric_limits<real>::denorm_min()) {
             EXPECT_EQ(constraint.minimum_step, 1.0);
-            EXPECT_EQ(constraint.maximum_step, static_cast<double>(std::numeric_limits<real>::max()));
+            EXPECT_EQ(constraint.maximum_step,
+                      static_cast<double>(std::numeric_limits<real>::max()));
         }
         ASSERT_TRUE(validate_time_constraint(constraint).ok());
         for (const double step : {constraint.minimum_step, constraint.maximum_step}) {
@@ -373,4 +380,4 @@ TEST(Reference, NonDyadicStepMatchesEulerOracle) {
     ASSERT_TRUE(simulation.finalize().ok());
 }
 
-} // namespace
+}  // namespace

@@ -1,9 +1,8 @@
 #pragma once
 
-#include <methods/sph/PrescribedMovingWall3D.hpp>
-
 #include <array>
 #include <memory>
+#include <methods/sph/PrescribedMovingWall3D.hpp>
 #include <string>
 
 namespace nexora::app {
@@ -14,13 +13,13 @@ struct MotionConfig {
     MotionMode mode{MotionMode::pose};
     // Translation along x, y, z and angle about the fixed axis, or their rates.
     std::array<std::string, 4> expressions{"0", "0", "0", "0"};
-    std::array<double, 4> initial_pose{}; // Velocity mode only.
+    std::array<double, 4> initial_pose{};  // Velocity mode only.
     std::array<double, 3> center{}, axis{1, 0, 0};
-    double initial_time{}; // Physical simulation time at trajectory elapsed == 0.
+    double initial_time{};  // Physical simulation time at trajectory elapsed == 0.
 };
 
 class PrescribedMotion {
-  public:
+   public:
     static Result<std::unique_ptr<PrescribedMotion>> create(const MotionConfig&);
     ~PrescribedMotion();
 
@@ -32,10 +31,10 @@ class PrescribedMotion {
     void commit() noexcept;
     void discard() noexcept;
 
-  private:
+   private:
     struct Impl;
     explicit PrescribedMotion(std::unique_ptr<Impl>);
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace nexora::app
+}  // namespace nexora::app

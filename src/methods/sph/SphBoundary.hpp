@@ -1,9 +1,9 @@
 #pragma once
 
-#include "ParticleFields3D.hpp"
+#include <array>
 #include <nexora/core/Result.hpp>
 
-#include <array>
+#include "ParticleFields3D.hpp"
 
 namespace nexora::sph {
 
@@ -28,29 +28,31 @@ struct WallTrajectoryTime3D {
 };
 
 class SolidWallBoundary3D {
-  public:
+   public:
     using ParticleView = Kokkos::View<const WallParticle3D*, Kokkos::HostSpace>;
 
-    const ParticleView& particles() const { return particles_; }
+    const ParticleView& particles() const {
+        return particles_;
+    }
     const WallParticle3D* find(std::uint64_t id) const;
 
-  protected:
+   protected:
     explicit SolidWallBoundary3D(ParticleView sorted_particles);
 
-  private:
+   private:
     friend class ::nexora::sph::WcsphStep3D;
     // Production assembly validates masses and the combined ID set at its
     // initial grid boundary. Moving reference positions enter trajectory
     // arithmetic earlier and must be finite before invoking user motion.
-    static Result<ParticleView> capture_for_grid(const Kokkos::Serial&,
-                                                 const FixedWallParticles3D&, bool moving);
+    static Result<ParticleView> capture_for_grid(const Kokkos::Serial&, const FixedWallParticles3D&,
+                                                 bool moving);
     ParticleView particles_;
 };
 
 class FixedWall3D final : public SolidWallBoundary3D {
-  public:
+   public:
     explicit FixedWall3D(ParticleView sorted_particles);
 };
 
-} // namespace SphBoundary
-} // namespace nexora::sph
+}  // namespace SphBoundary
+}  // namespace nexora::sph

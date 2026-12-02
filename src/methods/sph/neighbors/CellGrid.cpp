@@ -1,11 +1,11 @@
 #include "CellGrid.hpp"
-#include <solver/SolverErrors.hpp>
 
 #include <Kokkos_Sort.hpp>
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
 #include <limits>
+#include <solver/SolverErrors.hpp>
 #include <utility>
 
 namespace nexora::sph {
@@ -32,7 +32,8 @@ Result<CellGrid::Ticket> reserve_group(
     return admit ? admit(group, bytes) : Result<CellGrid::Ticket>{CellGrid::Ticket{}};
 }
 
-template <bool CaptureMass = true> struct PackedValues {
+template <bool CaptureMass = true>
+struct PackedValues {
     decltype(ParticleFields3D::position)::non_const_type position;
     decltype(ParticleFields3D::mass)::non_const_type mass;
 
@@ -40,19 +41,18 @@ template <bool CaptureMass = true> struct PackedValues {
         : position(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "sph.grid.position"), n),
           mass([&] {
               if constexpr (CaptureMass)
-                  return decltype(mass)(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing,
-                                                          "sph.grid.mass"), n);
+                  return decltype(mass)(
+                      Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "sph.grid.mass"), n);
               else
                   return decltype(mass){};
           }()) {}
 
     void gather(std::size_t slot, const ParticleFields3D& input, LocalIndex i) const {
-        for (int axis = 0; axis < 3; ++axis)
-            position(slot, axis) = input.position(i, axis);
+        for (int axis = 0; axis < 3; ++axis) position(slot, axis) = input.position(i, axis);
         mass(slot) = input.mass(i);
     }
 };
-} // namespace
+}  // namespace
 
 Result<CellGrid> CellGrid::build(const Kokkos::Serial& exec, const ParticleFields3D& input,
                                  std::size_t max_cells, const AdmitStorage& admit,
@@ -61,17 +61,18 @@ Result<CellGrid> CellGrid::build(const Kokkos::Serial& exec, const ParticleField
 }
 
 Result<CellGrid> CellGrid::build_initial(const Kokkos::Serial& exec, const ParticleFields3D& input,
-                                        std::size_t fluid_count, std::size_t max_cells,
-                                        const AdmitStorage& admit, real smoothing_length) {
-    return prepare(exec, input, max_cells, nullptr, admit, smoothing_length,
-                   InputKind::initial, fluid_count);
+                                         std::size_t fluid_count, std::size_t max_cells,
+                                         const AdmitStorage& admit, real smoothing_length) {
+    return prepare(exec, input, max_cells, nullptr, admit, smoothing_length, InputKind::initial,
+                   fluid_count);
 }
 
-Result<CellGrid> CellGrid::rebuild_committed(const Kokkos::Serial& exec, const ParticleFields3D& input,
-                                            std::size_t owned_count, std::size_t max_cells,
-                                            const AdmitStorage& admit, real smoothing_length) {
-    return prepare(exec, input, max_cells, nullptr, admit, smoothing_length,
-                   InputKind::committed, owned_count);
+Result<CellGrid> CellGrid::rebuild_committed(const Kokkos::Serial& exec,
+                                             const ParticleFields3D& input, std::size_t owned_count,
+                                             std::size_t max_cells, const AdmitStorage& admit,
+                                             real smoothing_length) {
+    return prepare(exec, input, max_cells, nullptr, admit, smoothing_length, InputKind::committed,
+                   owned_count);
 }
 
 Result<CellGrid> CellGrid::update(const Kokkos::Serial& exec, const ParticleFields3D& input,
@@ -80,8 +81,9 @@ Result<CellGrid> CellGrid::update(const Kokkos::Serial& exec, const ParticleFiel
 }
 
 Result<CellGrid> CellGrid::update_positions(const Kokkos::Serial& exec,
-                                           const decltype(ParticleFields3D::position)& position,
-                                           std::size_t max_cells, const AdmitStorage& admit) const {
+                                            const decltype(ParticleFields3D::position)& position,
+                                            std::size_t max_cells,
+                                            const AdmitStorage& admit) const {
     const auto& old = fields();
     return prepare(exec, {position, old.mass, old.ids, old.ghost}, max_cells, this, admit,
                    smoothing_length(), InputKind::positions);
@@ -97,7 +99,8 @@ std::int64_t NeighborView3D::absolute_bin(real x) const {
 std::size_t CellGrid::cell_of(const ParticleFields3D& fields, std::size_t i) const {
     std::array<std::size_t, 3> bin;
     for (int axis = 0; axis < 3; ++axis)
-        bin[axis] = query_.relative_bin(query_.absolute_bin(fields.position(i, axis)), query_.origin_[axis]);
+        bin[axis] = query_.relative_bin(query_.absolute_bin(fields.position(i, axis)),
+                                        query_.origin_[axis]);
     return bin[0] + query_.shape_[0] * (bin[1] + query_.shape_[1] * bin[2]);
 }
 
@@ -121,12 +124,14 @@ Result<bool> CellGrid::try_reuse(const Kokkos::Serial& exec, const ParticleField
             // An external grid never needed this metadata. Resolve it inside
             // the required new-position membership traversal, without a scan.
             std::size_t reordered_slots{};
-            Kokkos::parallel_reduce("sph.grid.check_membership", particles,
+            Kokkos::parallel_reduce(
+                "sph.grid.check_membership", particles,
                 [&](std::size_t slot, std::size_t& reordered) {
                     if (!contains_slot(slot))
                         reusable = false;
                     reordered += old.sorted_to_input_(slot) != slot;
-                }, reordered_slots);
+                },
+                reordered_slots);
             existing_identity = reordered_slots == 0;
         } else {
             Kokkos::parallel_for("sph.grid.check_membership", particles, [&](std::size_t slot) {
@@ -160,7 +165,8 @@ Result<bool> CellGrid::try_reuse(const Kokkos::Serial& exec, const ParticleField
         if (!ticket.ok())
             return ticket.status();
         permutations_ticket = std::move(ticket).value();
-        Slots identity(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "sph.grid.identity"), n);
+        Slots identity(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "sph.grid.identity"),
+                       n);
         Kokkos::parallel_for("sph.grid.identity", particles,
                              [&](std::size_t i) { identity(i) = static_cast<LocalIndex>(i); });
         to_input = identity;
@@ -168,7 +174,8 @@ Result<bool> CellGrid::try_reuse(const Kokkos::Serial& exec, const ParticleField
     } else if (reordered) {
         // Cell-local IDs are sorted and unique. n is a valid missing marker because
         // particle slots range from zero to n-1, even at full LocalIndex capacity.
-        auto ticket = reserve_group(admit, StorageGroup::permutations, {{n, 2 * sizeof(LocalIndex)}});
+        auto ticket =
+            reserve_group(admit, StorageGroup::permutations, {{n, 2 * sizeof(LocalIndex)}});
         if (!ticket.ok())
             return ticket.status();
         permutations_ticket = std::move(ticket).value();
@@ -220,8 +227,7 @@ Result<bool> CellGrid::try_reuse(const Kokkos::Serial& exec, const ParticleField
     const PackedValues<!PositionsOnly> values(exec, n);
     if constexpr (PositionsOnly) {
         Kokkos::parallel_for("sph.grid.refresh_positions", particles, [&](std::size_t s) {
-            for (int axis = 0; axis < 3; ++axis)
-                values.position(s, axis) = input.position(s, axis);
+            for (int axis = 0; axis < 3; ++axis) values.position(s, axis) = input.position(s, axis);
         });
     } else {
         Kokkos::parallel_for("sph.grid.refresh_values", particles,
@@ -233,7 +239,7 @@ Result<bool> CellGrid::try_reuse(const Kokkos::Serial& exec, const ParticleField
     query_.cells_ticket_ = old.query_.cells_ticket_;
     permutations_ticket_ = std::move(permutations_ticket);
     query_.fields_ = {values.position, PositionsOnly ? old.query_.fields_.mass : values.mass,
-                     old.query_.fields_.ids, old.query_.fields_.ghost};
+                      old.query_.fields_.ids, old.query_.fields_.ghost};
     query_.cell_begin_ = old.query_.cell_begin_;
     query_.owned_slots_ = old.query_.owned_slots_;
     sorted_to_input_ = to_input;
@@ -244,22 +250,24 @@ Result<bool> CellGrid::try_reuse(const Kokkos::Serial& exec, const ParticleField
 
 Result<CellGrid> CellGrid::prepare(const Kokkos::Serial& exec, const ParticleFields3D& input,
                                    std::size_t max_cells, const CellGrid* previous,
-                                   const AdmitStorage& admit, real smoothing_length,
-                                   InputKind kind, std::size_t owned_count) {
+                                   const AdmitStorage& admit, real smoothing_length, InputKind kind,
+                                   std::size_t owned_count) {
     if (!Kokkos::is_initialized())
         return Status{StatusCode::invalid_state, "3D SPH grid requires active Kokkos"};
     const auto n = input.position.extent(0);
     if (kind == InputKind::external) {
         if (input.mass.extent(0) != n || input.ids.extent(0) != n || input.ghost.extent(0) != n)
             return Status{StatusCode::invalid_argument, "3D SPH particle field extents disagree"};
-        if (n &&
-            (!input.position.data() || !input.mass.data() || !input.ids.data() || !input.ghost.data()))
+        if (n && (!input.position.data() || !input.mass.data() || !input.ids.data() ||
+                  !input.ghost.data()))
             return Status{StatusCode::invalid_argument, "3D SPH input has a null particle field"};
         if (n > std::numeric_limits<LocalIndex>::max())
-            return Status{StatusCode::resource_exhausted, "3D SPH particle count exceeds index capacity"};
+            return Status{StatusCode::resource_exhausted,
+                          "3D SPH particle count exceeds index capacity"};
     } else if (kind == InputKind::positions) {
         if (n != previous->fields().position.extent(0) || (n && !input.position.data()))
-            return Status{StatusCode::invalid_argument, "3D SPH position update has invalid storage or extent"};
+            return Status{StatusCode::invalid_argument,
+                          "3D SPH position update has invalid storage or extent"};
     }
 
     CellGrid grid;
@@ -272,15 +280,17 @@ Result<CellGrid> CellGrid::prepare(const Kokkos::Serial& exec, const ParticleFie
         if (kind != InputKind::committed &&
             ((kind == InputKind::external && !(smoothing_length > 0)) ||
              !(grid.query_.radius_squared_ > 0) || !std::isfinite(grid.query_.radius_squared_)))
-            return Status{StatusCode::invalid_argument,
-                          "3D SPH requires positive smoothing length with finite positive squared support"};
+            return Status{
+                StatusCode::invalid_argument,
+                "3D SPH requires positive smoothing length with finite positive squared support"};
     }
     // Adjacent bin indices must be representable for the floor correction.
     const real bin_limit = std::ldexp(radius, std::numeric_limits<real>::digits);
     grid.query_.origin_.fill(std::numeric_limits<std::int64_t>::max());
     std::array<std::int64_t, 3> largest;
     largest.fill(std::numeric_limits<std::int64_t>::min());
-    std::size_t owned = kind == InputKind::positions ? previous->owned_slots().extent(0) : owned_count;
+    std::size_t owned =
+        kind == InputKind::positions ? previous->owned_slots().extent(0) : owned_count;
     bool invalid_field = false, unsupported_bin = false;
     const Policy particles(exec, 0, n);
     // Select the reception contract once before dispatch. Every particle then
@@ -310,7 +320,8 @@ Result<CellGrid> CellGrid::prepare(const Kokkos::Serial& exec, const ParticleFie
                     }
                 }
                 if constexpr (Kind == InputKind::positions)
-                    grid.positions_changed_ = grid.positions_changed_ || x != previous->fields().position(i, axis);
+                    grid.positions_changed_ =
+                        grid.positions_changed_ || x != previous->fields().position(i, axis);
                 const auto bin = grid.query_.absolute_bin(x);
                 grid.query_.origin_[axis] = std::min(grid.query_.origin_[axis], bin);
                 largest[axis] = std::max(largest[axis], bin);
@@ -318,10 +329,18 @@ Result<CellGrid> CellGrid::prepare(const Kokkos::Serial& exec, const ParticleFie
         });
     };
     switch (kind) {
-    case InputKind::external: preflight.operator()<InputKind::external>(); break;
-    case InputKind::positions: preflight.operator()<InputKind::positions>(); break;
-    case InputKind::initial: preflight.operator()<InputKind::initial>(); break;
-    case InputKind::committed: preflight.operator()<InputKind::committed>(); break;
+        case InputKind::external:
+            preflight.operator()<InputKind::external>();
+            break;
+        case InputKind::positions:
+            preflight.operator()<InputKind::positions>();
+            break;
+        case InputKind::initial:
+            preflight.operator()<InputKind::initial>();
+            break;
+        case InputKind::committed:
+            preflight.operator()<InputKind::committed>();
+            break;
     }
     if (invalid_field)
         return Status{StatusCode::invalid_argument, "invalid 3D SPH position, mass or ghost flag"};
@@ -342,13 +361,15 @@ Result<CellGrid> CellGrid::prepare(const Kokkos::Serial& exec, const ParticleFie
     }
 
     try {
-        if (previous && (kind == InputKind::positions ||
-                         (previous->query_.fields_.ids.extent(0) == n &&
-                          previous->query_.owned_slots_.extent(0) == owned)) &&
-            previous->query_.origin_ == grid.query_.origin_ && previous->query_.shape_ == grid.query_.shape_ &&
+        if (previous &&
+            (kind == InputKind::positions || (previous->query_.fields_.ids.extent(0) == n &&
+                                              previous->query_.owned_slots_.extent(0) == owned)) &&
+            previous->query_.origin_ == grid.query_.origin_ &&
+            previous->query_.shape_ == grid.query_.shape_ &&
             previous->query_.cell_begin_.extent(0) == cells + 1) {
-            auto reuse = kind == InputKind::positions ? grid.try_reuse<true>(exec, input, *previous, admit)
-                                                     : grid.try_reuse<false>(exec, input, *previous, admit);
+            auto reuse = kind == InputKind::positions
+                             ? grid.try_reuse<true>(exec, input, *previous, admit)
+                             : grid.try_reuse<false>(exec, input, *previous, admit);
             if (!reuse.ok())
                 return reuse.status();
             if (reuse.value())
@@ -364,12 +385,13 @@ Result<CellGrid> CellGrid::prepare(const Kokkos::Serial& exec, const ParticleFie
                                       {{n, sizeof(std::uint64_t) + sizeof(std::uint8_t)}});
         if (!identity.ok())
             return identity.status();
-        auto cells_ticket = reserve_group(admit, StorageGroup::cells,
-            {{owned, sizeof(LocalIndex)},
-             {cells + 1, sizeof(LocalIndex)}});
+        auto cells_ticket =
+            reserve_group(admit, StorageGroup::cells,
+                          {{owned, sizeof(LocalIndex)}, {cells + 1, sizeof(LocalIndex)}});
         if (!cells_ticket.ok())
             return cells_ticket.status();
-        auto permutations = reserve_group(admit, StorageGroup::permutations, {{n, 2 * sizeof(LocalIndex)}});
+        auto permutations =
+            reserve_group(admit, StorageGroup::permutations, {{n, 2 * sizeof(LocalIndex)}});
         if (!permutations.ok())
             return permutations.status();
         auto keys_ticket = reserve_group(admit, StorageGroup::sort_keys, {{n, sizeof(SortEntry)}});
@@ -395,7 +417,8 @@ Result<CellGrid> CellGrid::prepare(const Kokkos::Serial& exec, const ParticleFie
                         duplicate = true;
                 });
                 if (duplicate)
-                    return Status{StatusCode::invalid_argument, "3D SPH particle IDs must be unique"};
+                    return Status{StatusCode::invalid_argument,
+                                  "3D SPH particle IDs must be unique"};
             }
             Kokkos::sort(exec, keys, [](const SortEntry& a, const SortEntry& b) {
                 return a.cell == b.cell ? a.id < b.id : a.cell < b.cell;
@@ -427,7 +450,8 @@ Result<CellGrid> CellGrid::prepare(const Kokkos::Serial& exec, const ParticleFie
             Kokkos::parallel_for("sph.grid.gather", particles, [&](std::size_t s) { gather(s); });
         } else {
             std::size_t reordered_slots{};
-            Kokkos::parallel_reduce("sph.grid.gather", particles,
+            Kokkos::parallel_reduce(
+                "sph.grid.gather", particles,
                 [&](std::size_t s, std::size_t& reordered) { reordered += gather(s) != s; },
                 reordered_slots);
             grid.input_order_ = reordered_slots ? InputOrder::nonidentity : InputOrder::identity;
@@ -457,7 +481,7 @@ Result<CellGrid> CellGrid::prepare(const Kokkos::Serial& exec, const ParticleFie
         grid.input_to_sorted_ = inverse;
         grid.query_.owned_slots_ = rows;
         return grid;
-    } NEXORA_SOLVER_CATCH("cannot allocate 3D SPH cell grid",
-                          "cannot build 3D SPH cell grid")
+    }
+    NEXORA_SOLVER_CATCH("cannot allocate 3D SPH cell grid", "cannot build 3D SPH cell grid")
 }
-} // namespace nexora::sph
+}  // namespace nexora::sph

@@ -1,7 +1,7 @@
 #pragma once
-#include "Verlet3D.hpp"
-
 #include <functional>
+
+#include "Verlet3D.hpp"
 
 namespace nexora::sph {
 
@@ -14,8 +14,10 @@ using WriteWallVelocity3D = std::function<bool(LocalIndex)>;
 // follow owned rows. The slot map can be empty when there are no walls.
 // Missing wall callback gives zero velocity. The callback fills sorted wall slots on demand.
 Status evaluate_density_rate_3d(const Kokkos::Serial&, const NeighborView3D&,
-    const Velocity3D::const_type& owned_velocity, const NeighborView3D::Indices& slot_to_owned_row,
-    const DensityRate3D&, const Velocity3D& wall_velocity = {},
-    const StageVelocityReady3D& wall_ready = {}, const WriteWallVelocity3D& write_wall = {});
+                                const Velocity3D::const_type& owned_velocity,
+                                const NeighborView3D::Indices& slot_to_owned_row,
+                                const DensityRate3D&, const Velocity3D& wall_velocity = {},
+                                const StageVelocityReady3D& wall_ready = {},
+                                const WriteWallVelocity3D& write_wall = {});
 
-} // namespace nexora::sph
+}  // namespace nexora::sph

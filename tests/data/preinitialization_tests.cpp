@@ -1,6 +1,7 @@
+#include <gtest/gtest.h>
+
 #include <data/ExternalField.hpp>
 #include <data/FieldIssuer.hpp>
-#include <gtest/gtest.h>
 #include <memory>
 
 namespace {
@@ -16,8 +17,8 @@ TEST(DataPreinitialization, FieldIssuerRequiresInitializedRuntime) {
 TEST(DataPreinitialization, ExternalFieldRequiresInitializedRuntime) {
     ASSERT_FALSE(Kokkos::is_initialized());
     const auto owner = std::make_shared<real>(real{0});
-    const auto result = detail::ExternalField<real>::create(
-        owner.get(), 1, 1, sizeof(real), owner, FieldStamp{});
+    const auto result =
+        detail::ExternalField<real>::create(owner.get(), 1, 1, sizeof(real), owner, FieldStamp{});
     EXPECT_EQ(result.status().code(), StatusCode::invalid_state);
 }
-} // namespace
+}  // namespace

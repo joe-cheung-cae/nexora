@@ -1,15 +1,15 @@
-#include <Kokkos_Core.hpp>
-#include <fixed_csr/Participant.hpp>
-#include <fixed_csr/sph_fixture.hpp>
 #include <gtest/gtest.h>
-#include <nexora/simulation/Simulation.hpp>
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <fixed_csr/Participant.hpp>
+#include <fixed_csr/sph_fixture.hpp>
 #include <iostream>
 #include <limits>
+#include <nexora/simulation/Simulation.hpp>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -26,7 +26,8 @@ using fixture::Snapshot;
 static_assert(std::is_same_v<decltype(std::declval<const Snapshot&>().density(0)), real>);
 static_assert(std::is_same_v<decltype(std::declval<const Snapshot&>().index(0)), LocalIndex>);
 
-template <class T> T require(Result<T> result) {
+template <class T>
+T require(Result<T> result) {
     if (!result.ok())
         throw std::runtime_error(result.status().message());
     return std::move(result).value();
@@ -47,8 +48,7 @@ void check_frozen(const Snapshot& state, bool reordered) {
     ASSERT_EQ(state.row_count(), rows.size());
     ASSERT_EQ(state.column_count(), columns.size());
     ASSERT_EQ(state.edge_count(), indices.size());
-    for (std::size_t row = 0; row < rows.size(); ++row)
-        ASSERT_EQ(state.row_id(row), rows[row]);
+    for (std::size_t row = 0; row < rows.size(); ++row) ASSERT_EQ(state.row_id(row), rows[row]);
     for (std::size_t column = 0; column < columns.size(); ++column) {
         ASSERT_EQ(state.column_id(column), columns[column]);
         const auto original =
@@ -132,8 +132,7 @@ void check_oracle(const Snapshot& state, const Config& config,
     std::size_t max_degree = 0;
     for (const auto& expected : oracle) {
         std::size_t index = 0;
-        while (index < state.row_count() && state.row_id(index) != expected.id.value())
-            ++index;
+        while (index < state.row_count() && state.row_id(index) != expected.id.value()) ++index;
         ASSERT_LT(index, state.row_count());
         const Offset first = state.offset(index);
         const Offset past = state.offset(index + 1);
@@ -454,4 +453,4 @@ TEST(Sph, RejectsInvalidInput) {
     }));
 }
 
-} // namespace
+}  // namespace

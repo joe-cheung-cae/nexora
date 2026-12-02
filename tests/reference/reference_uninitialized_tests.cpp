@@ -1,9 +1,9 @@
-#include <Kokkos_Core.hpp>
 #include <gtest/gtest.h>
-#include <participants/reference/Participant.hpp>
 
+#include <Kokkos_Core.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <participants/reference/Participant.hpp>
 
 namespace {
 
@@ -27,4 +27,4 @@ TEST(ReferenceUninitialized, RejectUninitializedRuntime) {
     ASSERT_EQ(participant.finalize().code(), StatusCode::invalid_state);
 }
 
-} // namespace
+}  // namespace

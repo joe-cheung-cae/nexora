@@ -1,9 +1,8 @@
 #pragma once
-#include <methods/sph/ParticleFields3D.hpp>
-#include <participants/ResourceBudget.hpp>
-
 #include <array>
 #include <functional>
+#include <methods/sph/ParticleFields3D.hpp>
+#include <participants/ResourceBudget.hpp>
 
 namespace nexora::sph {
 
@@ -12,7 +11,7 @@ namespace nexora::sph {
 struct Geometry3D {
     using Indices = Kokkos::View<const LocalIndex*, Kokkos::HostSpace>;
     using Ticket = detail::ResourceBudget::Ticket;
-    std::array<Ticket, 3> particle_storage; // position, mass, ID/ghost
+    std::array<Ticket, 3> particle_storage;  // position, mass, ID/ghost
     Ticket row_storage;
     ParticleFields3D input;
     Indices owned_row_to_input;
@@ -20,11 +19,14 @@ struct Geometry3D {
     GeometryVersion geometry{1};
     LayoutVersion layout{1};
 
-    const ParticleFields3D& fields() const { return input; }
+    const ParticleFields3D& fields() const {
+        return input;
+    }
 };
 
-Status establish_owned_rows(const Kokkos::Serial&, Geometry3D&, const Geometry3D::Indices& owned_slots,
+Status establish_owned_rows(const Kokkos::Serial&, Geometry3D&,
+                            const Geometry3D::Indices& owned_slots,
                             const Geometry3D::Indices& sorted_to_input,
                             const std::function<Result<Geometry3D::Ticket>(std::size_t)>& reserve);
 
-} // namespace nexora::sph
+}  // namespace nexora::sph

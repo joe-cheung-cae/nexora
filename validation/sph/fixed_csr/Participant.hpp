@@ -3,8 +3,8 @@
 #include <Kokkos_Core.hpp>
 #include <cstdint>
 #include <data/CsrAdjacency.hpp>
-#include <nexora/data/FieldBinding.hpp>
 #include <memory>
+#include <nexora/data/FieldBinding.hpp>
 #include <nexora/participant/ParticipantIF.hpp>
 #include <optional>
 #include <participants/ResourceBudget.hpp>
@@ -21,7 +21,8 @@ struct Config {
     std::vector<LocalIndex> indices;
 };
 
-template <class T> using ConstView = Kokkos::View<const T*, Kokkos::HostSpace>;
+template <class T>
+using ConstView = Kokkos::View<const T*, Kokkos::HostSpace>;
 
 // A snapshot owns its readable storage. Indexed reads require an in-range
 // index, and density reads require a snapshot with a computed density.
@@ -50,13 +51,13 @@ struct Snapshot {
     FieldStamp stamp;
     bool density_valid{};
 
-  private:
+   private:
     friend class Participant;
     struct Geometry {
         Geometry(detail::ResourceBudget::Ticket reservation, detail::CsrAdjacency graph,
-                 ConstView<LocalIndex> self_columns, ConstView<real> positions, ConstView<real> masses,
-                 ConstView<std::uint8_t> is_ghost, ConstView<std::uint8_t> is_boundary,
-                 const FieldStamp& stamp);
+                 ConstView<LocalIndex> self_columns, ConstView<real> positions,
+                 ConstView<real> masses, ConstView<std::uint8_t> is_ghost,
+                 ConstView<std::uint8_t> is_boundary, const FieldStamp& stamp);
 
         // Declared first so every layout View is released before the reservation.
         detail::ResourceBudget::Ticket budget;
@@ -74,16 +75,22 @@ struct Snapshot {
 
 // Destroy the participant and all retained snapshots before Kokkos finalizes.
 class Participant final : public ParticipantIF {
-  public:
+   public:
     using ResourceLimits = detail::ResourceBudget::Limits;
     explicit Participant(Config config, ParticipantId id = ParticipantId{1},
                          ResourceLimits limits = {});
     Participant(const Participant&) = delete;
     Participant& operator=(const Participant&) = delete;
 
-    ParticipantId id() const noexcept override { return id_; }
-    std::vector<PortDescriptor> ports() const override { return {}; }
-    TimeConstraint time_constraint() const override { return {}; }
+    ParticipantId id() const noexcept override {
+        return id_;
+    }
+    std::vector<PortDescriptor> ports() const override {
+        return {};
+    }
+    TimeConstraint time_constraint() const override {
+        return {};
+    }
     Status initialize(double initial_time) override;
     Status finalize() override;
 
@@ -91,9 +98,11 @@ class Participant final : public ParticipantIF {
     // Requires the current accepted layout. Installation of the new layout is atomic.
     Status reorder(std::span<const GlobalEntityId> row_ids,
                    std::span<const GlobalEntityId> column_ids, const FieldStamp& expected);
-    detail::ResourceBudget::Usage resource_usage() const { return budget_.usage(); }
+    detail::ResourceBudget::Usage resource_usage() const {
+        return budget_.usage();
+    }
 
-  private:
+   private:
     using Geometry = Snapshot::Geometry;
     static Snapshot layout_snapshot(const std::shared_ptr<const Geometry>& geometry);
     Status initialize_at_finite_time(double time) override;
@@ -107,4 +116,4 @@ class Participant final : public ParticipantIF {
     bool finalized_{};
 };
 
-} // namespace nexora::sph_fixture
+}  // namespace nexora::sph_fixture

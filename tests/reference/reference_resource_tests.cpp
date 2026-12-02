@@ -1,11 +1,11 @@
-#include <Kokkos_Core.hpp>
 #include <gtest/gtest.h>
-#include <nexora/simulation/Simulation.hpp>
-#include <participants/reference/Participant.hpp>
 
+#include <Kokkos_Core.hpp>
 #include <cstdint>
 #include <limits>
+#include <nexora/simulation/Simulation.hpp>
 #include <optional>
+#include <participants/reference/Participant.hpp>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -38,7 +38,8 @@ Snapshot snapshot(const Participant& participant) {
 Config fixture() {
     return {{17, 3, 42}, {real{1}, real{2}, real{-4}}, {real{0}, real{1}, real{5}}, real{2}};
 }
-template <class View, class T> void check_values(const View& actual, const std::vector<T>& expected) {
+template <class View, class T>
+void check_values(const View& actual, const std::vector<T>& expected) {
     ASSERT_EQ(actual.extent(0), expected.size());
     for (std::size_t i = 0; i < expected.size(); ++i)
         ASSERT_EQ(actual(i), expected[i]) << "index " << i;
@@ -167,8 +168,8 @@ TEST(ReferenceResource, ControlCounterExhaustionPrecedesAllocation) {
 
 TEST(ReferenceResource, SnapshotOutlivesParticipantAndKeepsBudget) {
     constexpr std::size_t count = 3;
-    constexpr std::size_t initial_bytes = count * sizeof(std::uint64_t) +
-                                         2 * count * sizeof(real) + sizeof(std::uint64_t);
+    constexpr std::size_t initial_bytes =
+        count * sizeof(std::uint64_t) + 2 * count * sizeof(real) + sizeof(std::uint64_t);
     std::optional<Snapshot> retained;
     {
         Participant participant(fixture());
@@ -187,4 +188,4 @@ TEST(ReferenceResource, SnapshotOutlivesParticipantAndKeepsBudget) {
     retained.reset();
     ASSERT_EQ(copy.x(2), real{-4});
 }
-} // namespace
+}  // namespace

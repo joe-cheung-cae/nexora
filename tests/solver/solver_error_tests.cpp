@@ -1,9 +1,8 @@
-#include <solver/SolverErrors.hpp>
-
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <memory>
+#include <solver/SolverErrors.hpp>
 #include <stdexcept>
 #include <string>
 
@@ -16,7 +15,8 @@ TEST(SolverErrors, PreservesReturnedStatusAndMoveOnlyValue) {
             if (!available)
                 return Status{StatusCode::unsupported, "unavailable"};
             return std::make_unique<int>(7);
-        } NEXORA_SOLVER_CATCH("allocation failed", "execution failed")
+        }
+        NEXORA_SOLVER_CATCH("allocation failed", "execution failed")
     };
     auto value = compute(true);
     ASSERT_TRUE(value.ok());
@@ -44,7 +44,8 @@ TEST(SolverErrors, ReportsTheThrowAndRequireCallSitesInDiagnosticBuilds) {
                 solver::raise({StatusCode::numerical_failure, "invalid trial density"});
             }
             return bind();
-        } NEXORA_SOLVER_CATCH("allocation failed", "step failed", solver::StepContext{7, 0.25})
+        }
+        NEXORA_SOLVER_CATCH("allocation failed", "step failed", solver::StepContext{7, 0.25})
     };
 
     ::testing::internal::CaptureStderr();
@@ -59,7 +60,8 @@ TEST(SolverErrors, ReportsTheThrowAndRequireCallSitesInDiagnosticBuilds) {
         EXPECT_EQ(std::count(diagnostics.begin(), diagnostics.end(), '\n'), 2);
         for (int line : {throw_line, require_line})
             EXPECT_NE(diagnostics.find("solver_error_tests.cpp:" + std::to_string(line) + ":"),
-                      std::string::npos) << diagnostics;
+                      std::string::npos)
+                << diagnostics;
         EXPECT_NE(diagnostics.find("step=7 time=0.25: invalid trial density"), std::string::npos);
         EXPECT_NE(diagnostics.find("step=7 time=0.25: cannot bind density"), std::string::npos);
     } else {
@@ -71,7 +73,8 @@ TEST(SolverErrors, MapsNativeExceptionsAndPropagatesUnmatchedTypes) {
     const auto run = [](auto operation, const char* execution_message) -> Result<int> {
         try {
             return operation();
-        } NEXORA_SOLVER_CATCH("no storage", execution_message)
+        }
+        NEXORA_SOLVER_CATCH("no storage", execution_message)
     };
     const auto allocation = run([]() -> int { throw std::bad_alloc{}; }, "solver failed");
     EXPECT_EQ(allocation.status().code(), StatusCode::resource_exhausted);
@@ -88,5 +91,5 @@ TEST(SolverErrors, RejectsSuccessfulStatusAtTheThrowSite) {
     EXPECT_THROW(solver::raise(Status{}), std::invalid_argument);
 }
 
-} // namespace
-} // namespace nexora
+}  // namespace
+}  // namespace nexora
