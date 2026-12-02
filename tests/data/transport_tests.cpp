@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
+
 #include <Kokkos_Core.hpp>
-#include <nexora/core/Real.hpp>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -9,6 +9,7 @@
 #include <data/TransportBuilder.hpp>
 #include <limits>
 #include <memory>
+#include <nexora/core/Real.hpp>
 #include <nexora/data/TransportView.hpp>
 #include <optional>
 #include <stdexcept>
@@ -36,7 +37,8 @@ static_assert(!std::is_assignable_v<decltype(std::declval<const Snapshot&>().sta
 using PackedValues = decltype(std::declval<const Snapshot&>().values());
 static_assert(std::is_same_v<typename PackedValues::array_layout, Kokkos::LayoutRight>);
 
-template <class T> T take(Result<T> result) {
+template <class T>
+T take(Result<T> result) {
     if (!result.ok())
         throw std::runtime_error(result.status().message());
     return std::move(result).value();
@@ -101,7 +103,8 @@ TEST(Transport, ExternalValidation) {
     auto* misaligned = reinterpret_cast<std::byte*>(base) + 1;
     const std::shared_ptr<const void> wrong_alignment(storage, misaligned);
     ASSERT_TRUE(!External::create(reinterpret_cast<real*>(misaligned), 1, 1, bytes - 1,
-                             wrong_alignment, trial_stamp()).ok());
+                                  wrong_alignment, trial_stamp())
+                     .ok());
 
     const std::array axes{FieldAxis{3}};
     const FieldBindingSpec spec{Association::particle, "m", axes};
@@ -117,7 +120,7 @@ TEST(Transport, ExternalValidation) {
 
     auto imported = take(External::create(base, 3, 2, bytes, owner, trial_stamp()));
     ASSERT_TRUE(External::create(base, 3, 2, bytes, owner, trial_stamp()).status().code() ==
-           StatusCode::already_exists);
+                StatusCode::already_exists);
     auto* const adjacent = base + segment_size;
     const std::shared_ptr<const void> same_owner(storage, adjacent);
     EXPECT_EQ(External::create(adjacent, 3, 1, bytes, same_owner, trial_stamp()).status().code(),
@@ -125,8 +128,10 @@ TEST(Transport, ExternalValidation) {
     auto retaining_owner = std::make_shared<decltype(storage)>(storage);
     const std::shared_ptr<const void> independent_owner(retaining_owner, base + 1);
     ASSERT_TRUE(owner.owner_before(independent_owner) || independent_owner.owner_before(owner));
-    ASSERT_TRUE(External::create(base + 1, 3, 1, bytes - sizeof(real), independent_owner,
-                            trial_stamp()).status().code() == StatusCode::already_exists);
+    ASSERT_TRUE(
+        External::create(base + 1, 3, 1, bytes - sizeof(real), independent_owner, trial_stamp())
+            .status()
+            .code() == StatusCode::already_exists);
 
     auto owned_descriptor = descriptor;
     owned_descriptor.ownership = FieldOwnership::owned;
@@ -144,16 +149,17 @@ TEST(Transport, ExternalValidation) {
     auto accepted_field = take(External::create(accepted_storage.get(), 3, 1, 3 * sizeof(real),
                                                 accepted_storage, accepted));
     ASSERT_TRUE(accepted_field.read(descriptor, accepted_field.stamp(), spec).ok());
-    ASSERT_TRUE(accepted_field.write(descriptor, accepted_field.stamp(), spec, FieldAccess::overwrite)
-               .status().code() == StatusCode::invalid_state);
+    ASSERT_TRUE(
+        accepted_field.write(descriptor, accepted_field.stamp(), spec, FieldAccess::overwrite)
+            .status()
+            .code() == StatusCode::invalid_state);
 
     const auto const_storage = std::make_shared<const real>(real{4});
-    auto readonly = take(ExternalField<const real>::create(const_storage.get(), 1, 1,
-                                                              sizeof(real), const_storage,
-                                                              trial_stamp()));
+    auto readonly = take(ExternalField<const real>::create(const_storage.get(), 1, 1, sizeof(real),
+                                                           const_storage, trial_stamp()));
     const std::array scalar_axis{FieldAxis{1}};
-    auto read = take(readonly.read(descriptor, readonly.stamp(),
-                                   {Association::particle, "m", scalar_axis}));
+    auto read = take(
+        readonly.read(descriptor, readonly.stamp(), {Association::particle, "m", scalar_axis}));
     ASSERT_EQ(read.view()(0), real{4});
 }
 
@@ -164,12 +170,12 @@ TEST(Transport, ManagedExternalOverlap) {
     const std::shared_ptr<const void> alias(storage, data);
     {
         auto managed = take(FieldIssuer::create_at_validated_time(*storage, trial_stamp()));
-        ASSERT_TRUE(!ExternalField<real>::create(data, 4, 1, 4 * sizeof(real), alias,
-                                              trial_stamp()).ok());
+        ASSERT_TRUE(
+            !ExternalField<real>::create(data, 4, 1, 4 * sizeof(real), alias, trial_stamp()).ok());
     }
     {
-        auto external = take(ExternalField<real>::create(data, 4, 1, 4 * sizeof(real), alias,
-                                                           trial_stamp()));
+        auto external =
+            take(ExternalField<real>::create(data, 4, 1, 4 * sizeof(real), alias, trial_stamp()));
         ASSERT_FALSE(FieldIssuer::create_at_validated_time(*storage, trial_stamp()).ok());
     }
     ASSERT_TRUE(FieldIssuer::create_at_validated_time(*storage, trial_stamp()).ok());
@@ -187,20 +193,18 @@ TEST(Transport, ConsumerCompletion) {
     const auto value_descriptor = field(FieldOwnership::external);
     const auto ids_descriptor = id_field(FieldOwnership::external);
     {
-        auto value_owner = std::shared_ptr<real[]>(new real[6]{3, -1, 6, -1, 9, -1},
-                                                   [&](real* p) {
-                                                       ++value_releases;
-                                                       delete[] p;
-                                                   });
+        auto value_owner = std::shared_ptr<real[]>(new real[6]{3, -1, 6, -1, 9, -1}, [&](real* p) {
+            ++value_releases;
+            delete[] p;
+        });
         auto id_owner = std::shared_ptr<Id[]>(new Id[3]{41, 7, 29}, [&](Id* p) {
             ++id_releases;
             delete[] p;
         });
-        auto values = take(ExternalField<real>::create(value_owner.get(), 3, 2,
-                                                         6 * sizeof(real), value_owner,
-                                                         trial_stamp()));
+        auto values = take(ExternalField<real>::create(value_owner.get(), 3, 2, 6 * sizeof(real),
+                                                       value_owner, trial_stamp()));
         auto ids = take(ExternalField<Id>::create(id_owner.get(), 3, 1, 3 * sizeof(Id), id_owner,
-                                                 trial_stamp()));
+                                                  trial_stamp()));
         value_owner.reset();
         id_owner.reset();
         ASSERT_TRUE(value_releases == 0 && id_releases == 0);
@@ -210,22 +214,23 @@ TEST(Transport, ConsumerCompletion) {
                 values.request_read(value_descriptor, values.stamp(), value_spec),
                 ids.request_read(ids_descriptor, ids.stamp(), ids_spec)));
             return take(TransportBuilder::prepare(exec, purpose, std::move(value_read),
-                                                   std::move(ids_read)));
+                                                  std::move(ids_read)));
         };
         fast.emplace(start_consumer(TransportPurpose::coupling));
         slow.emplace(start_consumer(TransportPurpose::visualization));
-        ASSERT_TRUE(fast->descriptor().id == value_descriptor.id && fast->stamp() == values.stamp());
+        ASSERT_TRUE(fast->descriptor().id == value_descriptor.id &&
+                    fast->stamp() == values.stamp());
         ASSERT_EQ(fast->purpose(), TransportPurpose::coupling);
         ASSERT_EQ(slow->purpose(), TransportPurpose::visualization);
         ASSERT_TRUE(fast->values().extent(0) == 3 && fast->values().extent(1) == 1);
         ASSERT_TRUE(fast->values()(0, 0) == real{3} && fast->values()(1, 0) == real{6} &&
-               fast->values()(2, 0) == real{9});
+                    fast->values()(2, 0) == real{9});
         ASSERT_TRUE(fast->stable_ids()(0) == 41 && fast->stable_ids()(1) == 7 &&
-               fast->stable_ids()(2) == 29);
+                    fast->stable_ids()(2) == 29);
 
         auto writer_blocked = [&] {
-            const auto attempted = values.write(value_descriptor, values.stamp(), value_spec,
-                                                FieldAccess::overwrite);
+            const auto attempted =
+                values.write(value_descriptor, values.stamp(), value_spec, FieldAccess::overwrite);
             return attempted.status().code() == StatusCode::invalid_state;
         };
         ASSERT_TRUE(writer_blocked());
@@ -233,14 +238,15 @@ TEST(Transport, ConsumerCompletion) {
         fast->complete();
         ASSERT_TRUE(!*fast && writer_blocked());
         ASSERT_TRUE(ids.write(ids_descriptor, ids.stamp(), ids_spec, FieldAccess::overwrite)
-                   .status().code() == StatusCode::invalid_state);
-        slow.reset(); // The consumer record also completes when its final owner leaves scope.
+                        .status()
+                        .code() == StatusCode::invalid_state);
+        slow.reset();  // The consumer record also completes when its final owner leaves scope.
         {
-            auto writer = take(values.write(value_descriptor, values.stamp(), value_spec,
-                                             FieldAccess::overwrite));
+            auto writer = take(
+                values.write(value_descriptor, values.stamp(), value_spec, FieldAccess::overwrite));
             const auto writable = writer.view();
-            Kokkos::parallel_for("update external values",
-                Kokkos::RangePolicy<Kokkos::Serial>(exec, 0, 3),
+            Kokkos::parallel_for(
+                "update external values", Kokkos::RangePolicy<Kokkos::Serial>(exec, 0, 3),
                 KOKKOS_LAMBDA(const int index) { writable(index) += real{1}; });
             exec.fence("external values ready");
             ASSERT_FALSE(values.read(value_descriptor, values.stamp(), value_spec).ok());
@@ -258,9 +264,9 @@ TEST(Transport, ConsumerCompletion) {
     fast->complete();
     ASSERT_TRUE(value_releases == 0 && id_releases == 0);
     ASSERT_TRUE(slow->values()(0, 0) == real{4} && slow->values()(1, 0) == real{7} &&
-           slow->values()(2, 0) == real{10});
+                slow->values()(2, 0) == real{10});
     ASSERT_TRUE(slow->stable_ids()(0) == 41 && slow->stable_ids()(1) == 7 &&
-           slow->stable_ids()(2) == 29);
+                slow->stable_ids()(2) == 29);
     slow->complete();
     ASSERT_TRUE(value_releases == 1 && id_releases == 1);
     bool completed_view_rejected = false;
@@ -293,7 +299,7 @@ TEST(Transport, PackComponents) {
         take(values_issuer.read(values, field(FieldOwnership::owned, 2), values_issuer.stamp(),
                                 {Association::particle, "m", values_axes})),
         take(ids_issuer.read(ids, id_field(), ids_issuer.stamp(),
-                            {Association::particle, "1", id_axes}))));
+                             {Association::particle, "1", id_axes}))));
     ASSERT_TRUE(packed.values().extent(0) == 3 && packed.values().extent(1) == 2);
     for (std::size_t entity = 0; entity < 3; ++entity) {
         ASSERT_EQ(packed.stable_ids()(entity), ids(entity));
@@ -307,7 +313,7 @@ TEST(Transport, PackComponents) {
         take(values_issuer.read(values, field(), values_issuer.stamp(),
                                 {Association::particle, "m", invalid_axes})),
         take(ids_issuer.read(ids, id_field(), ids_issuer.stamp(),
-                            {Association::particle, "1", id_axes})));
+                             {Association::particle, "1", id_axes})));
     ASSERT_EQ(wrong_roles.status().code(), StatusCode::invalid_argument);
 }
 
@@ -327,8 +333,8 @@ TEST(Transport, PrepareRejectionAndRetry) {
     auto with_ids = [&](const FieldIssuer& issuer, FieldDescriptor ids_descriptor,
                         TransportPurpose purpose = TransportPurpose::coupling) {
         return TransportBuilder::prepare(
-            exec, purpose, take(values_issuer.read(values, descriptor, values_issuer.stamp(),
-                                                  value_spec)),
+            exec, purpose,
+            take(values_issuer.read(values, descriptor, values_issuer.stamp(), value_spec)),
             take(issuer.read(ids, std::move(ids_descriptor), issuer.stamp(), ids_spec)));
     };
     {
@@ -347,9 +353,9 @@ TEST(Transport, PrepareRejectionAndRetry) {
         exec, TransportPurpose::coupling,
         take(values_issuer.read(values, descriptor, values_issuer.stamp(), value_spec)),
         take(short_issuer.read(short_ids, id_field(), short_issuer.stamp(),
-                              {Association::particle, "1", short_axes})));
+                               {Association::particle, "1", short_axes})));
     ASSERT_FALSE(wrong_size.ok());
-    ASSERT_FALSE(with_ids(ids_issuer, id_field()).ok()); // Both uninitialized IDs are zero.
+    ASSERT_FALSE(with_ids(ids_issuer, id_field()).ok());  // Both uninitialized IDs are zero.
 
     // No failure above may retain an input lease. A corrected payload can be prepared.
     {
@@ -370,18 +376,18 @@ TEST(Transport, PrepareRejectionAndRetry) {
 TEST(Transport, EmptyTransport) {
     const Kokkos::Serial exec;
     const auto backing = std::make_shared<real>(real{0});
-    auto values = take(ExternalField<real>::create(backing.get(), 0, 1, sizeof(real), backing,
-                                                     trial_stamp()));
+    auto values = take(
+        ExternalField<real>::create(backing.get(), 0, 1, sizeof(real), backing, trial_stamp()));
     Kokkos::View<Id*, Kokkos::Serial> ids("empty ids", 0);
     auto ids_issuer = take(FieldIssuer::create_at_validated_time(ids, trial_stamp()));
     const std::array axes{FieldAxis{0}};
-    auto empty = take(TransportBuilder::prepare(
-        exec, TransportPurpose::coupling,
-        take(values.read(field(FieldOwnership::external), values.stamp(),
-                         {Association::particle, "m", axes})),
-        take(ids_issuer.read(ids, id_field(), ids_issuer.stamp(),
-                            {Association::particle, "1", axes}))));
+    auto empty = take(
+        TransportBuilder::prepare(exec, TransportPurpose::coupling,
+                                  take(values.read(field(FieldOwnership::external), values.stamp(),
+                                                   {Association::particle, "m", axes})),
+                                  take(ids_issuer.read(ids, id_field(), ids_issuer.stamp(),
+                                                       {Association::particle, "1", axes}))));
     ASSERT_TRUE(empty.values().extent(0) == 0 && empty.values().extent(1) == 1);
     ASSERT_EQ(empty.stable_ids().extent(0), 0);
 }
-} // namespace
+}  // namespace

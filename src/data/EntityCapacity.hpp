@@ -30,7 +30,7 @@ inline Result<std::size_t> checked_csr_bytes(std::size_t rows, std::uint64_t ent
     return offsets + indices.value();
 }
 inline Result<std::size_t> checked_csr_capacity(std::uint64_t rows, std::uint64_t columns,
-                                               std::uint64_t entries) {
+                                                std::uint64_t entries) {
     const auto row_count = checked_entity_count(rows);
     if (!row_count.ok())
         return row_count.status();
@@ -44,10 +44,11 @@ inline Result<std::uint64_t> checked_increment(std::uint64_t value) {
         return Status{StatusCode::invalid_state, "version counter exhausted"};
     return value + 1;
 }
-template <class Tag> Result<StrongValue<Tag>> checked_next_version(StrongValue<Tag> version) {
+template <class Tag>
+Result<StrongValue<Tag>> checked_next_version(StrongValue<Tag> version) {
     const auto next = checked_increment(version.value());
     if (!next.ok())
         return next.status();
     return StrongValue<Tag>{next.value()};
 }
-} // namespace nexora::detail
+}  // namespace nexora::detail

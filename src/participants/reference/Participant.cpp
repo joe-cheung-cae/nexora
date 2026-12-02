@@ -1,10 +1,9 @@
-#include <participants/reference/Participant.hpp>
-#include <solver/SolverErrors.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <participants/reference/Participant.hpp>
+#include <solver/SolverErrors.hpp>
 #include <type_traits>
 #include <utility>
 
@@ -12,10 +11,12 @@ namespace nexora::reference {
 namespace {
 // The selected Serial execution is synchronous. Host exceptions are reported;
 // fatal Kokkos/runtime aborts are not recoverable through Status.
-template <class Function> Status guarded(Function&& f) {
+template <class Function>
+Status guarded(Function&& f) {
     try {
         return f();
-    } NEXORA_SOLVER_CATCH("reference allocation failed", nullptr)
+    }
+    NEXORA_SOLVER_CATCH("reference allocation failed", nullptr)
     catch (...) {
         return Status{StatusCode::execution_failure, "reference operation failed"};
     }
@@ -24,17 +25,19 @@ template <class Function> Status guarded(Function&& f) {
 template <class View>
 auto request_read(const detail::FieldIssuer& issuer, const View& view, FieldDescriptor descriptor) {
     const std::array axes{detail::FieldAxis{view.extent(0)}};
-    return issuer.request_read(view, std::move(descriptor), issuer.stamp(), {Association::node, "1", axes});
+    return issuer.request_read(view, std::move(descriptor), issuer.stamp(),
+                               {Association::node, "1", axes});
 }
 
 template <class View>
-auto request_write(const detail::FieldIssuer& issuer, const View& view, FieldDescriptor descriptor) {
+auto request_write(const detail::FieldIssuer& issuer, const View& view,
+                   FieldDescriptor descriptor) {
     const std::array axes{detail::FieldAxis{view.extent(0)}};
     const auto access = descriptor.access;
     return issuer.request_write(view, std::move(descriptor), issuer.stamp(),
                                 {Association::node, "1", axes}, access);
 }
-} // namespace
+}  // namespace
 
 template <class View, class HistoryView>
 Result<Participant::BankAccess> Participant::claim_bank(const View& x, const View& q,
@@ -152,7 +155,8 @@ Status Participant::initialize_at_finite_time(double t) {
         if (auto status = state_.preflight_initialize(); !status.ok())
             return status;
         if (!constraint_.available)
-            return Status{StatusCode::invalid_argument, "invalid reference initial state or lambda"};
+            return Status{StatusCode::invalid_argument,
+                          "invalid reference initial state or lambda"};
         if (!initial_sizes_) {
             const auto sizes = validate_initial_fields(state_.config_);
             if (!sizes.ok())
@@ -201,9 +205,10 @@ Status Participant::do_step(const TimeInterval& interval) {
                  state_.accepted_x_.extent(0));
         Values q(Kokkos::view_alloc(*exec_, Kokkos::WithoutInitializing, "reference.next.q"),
                  state_.accepted_q_.extent(0));
-        History history(Kokkos::view_alloc(*exec_, Kokkos::WithoutInitializing,
-                                           "reference.next.history"), 1);
-        const auto next_stamp = Snapshot::accepted_stamp(StateVersion{state_.version_ + 1}, interval.end);
+        History history(
+            Kokkos::view_alloc(*exec_, Kokkos::WithoutInitializing, "reference.next.history"), 1);
+        const auto next_stamp =
+            Snapshot::accepted_stamp(StateVersion{state_.version_ + 1}, interval.end);
         {
             auto writable_stamp = next_stamp;
             writable_stamp.accepted = false;
@@ -218,9 +223,12 @@ Status Participant::do_step(const TimeInterval& interval) {
                              State::field_descriptor(Field::q, FieldAccess::read)),
                 request_read(accepted_access_->history, state_.accepted_history_,
                              State::history_descriptor(FieldAccess::read)),
-                request_write(access.x, x, State::field_descriptor(Field::x, FieldAccess::overwrite)),
-                request_write(access.q, q, State::field_descriptor(Field::q, FieldAccess::overwrite)),
-                request_write(access.history, history, State::history_descriptor(FieldAccess::accumulate)));
+                request_write(access.x, x,
+                              State::field_descriptor(Field::x, FieldAccess::overwrite)),
+                request_write(access.q, q,
+                              State::field_descriptor(Field::q, FieldAccess::overwrite)),
+                request_write(access.history, history,
+                              State::history_descriptor(FieldAccess::accumulate)));
             if (!fields.ok())
                 return fields.status();
             const auto& [old_x, old_q, old_history, next_x, next_q, next_history] = fields.value();
@@ -228,7 +236,8 @@ Status Participant::do_step(const TimeInterval& interval) {
             const real factor = static_cast<real>(interval.duration()) * state_.lambda();
             if (auto status = State::evaluate(*exec_, factor, old_x.view(), old_q.view(),
                                               next_x.view(), next_q.view(), next_history.view(),
-                                              state_.accepted_control_.sequence + 1); !status.ok())
+                                              state_.accepted_control_.sequence + 1);
+                !status.ok())
                 return status;
         }
         // Register read-only authority before the only publication point.
@@ -288,9 +297,10 @@ Result<Snapshot> Participant::snapshot() const {
             Snapshot::Grants{ids_budget_, accepted_budget_, std::move(reservation).value(),
                              std::move(x), std::move(q), std::move(history)});
         return out;
-    } NEXORA_SOLVER_CATCH("reference snapshot allocation failed", nullptr)
+    }
+    NEXORA_SOLVER_CATCH("reference snapshot allocation failed", nullptr)
     catch (...) {
         return Status{StatusCode::execution_failure, "reference snapshot failed"};
     }
 }
-} // namespace nexora::reference
+}  // namespace nexora::reference

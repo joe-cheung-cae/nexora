@@ -51,8 +51,8 @@ bool parse_number(std::string_view text, T& value) {
     }
     if (text.empty())
         return false;
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), value,
-                                        std::chars_format::general);
+    const auto result =
+        std::from_chars(text.data(), text.data() + text.size(), value, std::chars_format::general);
     return result.ec == std::errc{} && result.ptr == text.data() + text.size();
 }
 
@@ -84,8 +84,8 @@ Result<ReferenceCase> load(const std::filesystem::path& path, std::size_t& curre
     if (!input)
         return error(path, 1, "cannot open case file", StatusCode::io_error);
     Entries entries;
-    constexpr std::array known{"version", "fixture", "start", "end", "step", "execution",
-                                "precision", "lambda", "ids", "x", "q"};
+    constexpr std::array known{"version",   "fixture", "start", "end", "step", "execution",
+                               "precision", "lambda",  "ids",   "x",   "q"};
     std::string line;
     while (std::getline(input, line)) {
         ++current_line;
@@ -138,10 +138,10 @@ Result<ReferenceCase> load(const std::filesystem::path& path, std::size_t& curre
     ReferenceCase result;
     double step = 0;
     for (auto [key, destination] : {std::pair{"start", &result.start},
-                                   std::pair{"end", &result.end}, std::pair{"step", &step}}) {
+                                    std::pair{"end", &result.end}, std::pair{"step", &step}}) {
         const auto it = entries.find(key);
-        if (it != entries.end() && (!parse_number(it->second.value, *destination) ||
-                                    !std::isfinite(*destination)))
+        if (it != entries.end() &&
+            (!parse_number(it->second.value, *destination) || !std::isfinite(*destination)))
             return fail(key, std::string(key) + " must be a finite decimal number in double range");
     }
     if (result.end <= result.start)
@@ -149,13 +149,15 @@ Result<ReferenceCase> load(const std::filesystem::path& path, std::size_t& curre
     reference::Config config;
     if (entries.contains("lambda") && !parse_number(entries.at("lambda").value, config.lambda))
         return fail("lambda", "lambda must be finite and representable in build real precision");
-    if (entries.contains("ids") &&
-        !parse_list(entries.at("ids").value, config.ids, parse_id))
-        return fail("ids", "ids must be a nonempty comma-separated list of unsigned 64-bit integers");
+    if (entries.contains("ids") && !parse_list(entries.at("ids").value, config.ids, parse_id))
+        return fail("ids",
+                    "ids must be a nonempty comma-separated list of unsigned 64-bit integers");
     for (auto [key, destination] : {std::pair{"x", &config.x}, std::pair{"q", &config.q}}) {
-        if (entries.contains(key) && !parse_list(entries.at(key).value, *destination, parse_number<real>))
+        if (entries.contains(key) &&
+            !parse_list(entries.at(key).value, *destination, parse_number<real>))
             return fail(key, std::string(key) +
-                             " must contain finite comma-separated values representable in build real precision");
+                                 " must contain finite comma-separated values representable in "
+                                 "build real precision");
     }
     result.entities = config.ids.size();
     using reference::ConfigField;
@@ -167,10 +169,14 @@ Result<ReferenceCase> load(const std::filesystem::path& path, std::size_t& curre
             return fail(key, status.message(), status.code());
         };
         switch (invalid_field) {
-        case ConfigField::ids: return report("ids");
-        case ConfigField::x: return report("x");
-        case ConfigField::q: return report("q");
-        case ConfigField::lambda: return report("lambda");
+            case ConfigField::ids:
+                return report("ids");
+            case ConfigField::x:
+                return report("x");
+            case ConfigField::q:
+                return report("q");
+            case ConfigField::lambda:
+                return report("lambda");
         }
     }
     result.participant = std::move(prepared).value();
@@ -192,9 +198,9 @@ Result<ReferenceCase> load(const std::filesystem::path& path, std::size_t& curre
     };
     // Halve each endpoint before subtracting: long double may have only the
     // range of double, while two finite opposite-sign endpoints can span more.
-    const long double minimum_count =
-        (static_cast<long double>(result.end) * 0.5L -
-         static_cast<long double>(result.start) * 0.5L) / step;
+    const long double minimum_count = (static_cast<long double>(result.end) * 0.5L -
+                                       static_cast<long double>(result.start) * 0.5L) /
+                                      step;
     if (minimum_count > static_cast<long double>(maximum_steps))
         return schedule_limit();
     double time = result.start;
@@ -218,7 +224,7 @@ Result<ReferenceCase> load(const std::filesystem::path& path, std::size_t& curre
     }
     return result;
 }
-} // namespace
+}  // namespace
 
 Result<ReferenceCase> load_reference_case(const std::filesystem::path& path) {
     std::size_t current_line = 0;
@@ -234,4 +240,4 @@ Result<ReferenceCase> load_reference_case(const std::filesystem::path& path) {
         return error(path, std::max(current_line, std::size_t{1}), e.what(), StatusCode::io_error);
     }
 }
-} // namespace nexora::cli
+}  // namespace nexora::cli

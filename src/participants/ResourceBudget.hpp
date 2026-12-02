@@ -10,7 +10,7 @@
 namespace nexora::detail {
 
 class ResourceBudget {
-  public:
+   public:
     struct Limits {
         std::size_t snapshot_records = 64;
         std::size_t controlled_bytes = 256 * 1024 * 1024;
@@ -40,12 +40,15 @@ class ResourceBudget {
             const auto& limits = account_->limits;
             if (snapshot_records > limits.snapshot_records - usage.snapshot_records ||
                 controlled_bytes > limits.controlled_bytes - usage.controlled_bytes) {
-                return Status{StatusCode::resource_exhausted, "participant resource budget exceeded"};
+                return Status{StatusCode::resource_exhausted,
+                              "participant resource budget exceeded"};
             }
             try {
-                ticket = std::make_shared<Reservation>(account_, controlled_bytes, snapshot_records);
+                ticket =
+                    std::make_shared<Reservation>(account_, controlled_bytes, snapshot_records);
             } catch (const std::bad_alloc&) {
-                return Status{StatusCode::resource_exhausted, "cannot reserve participant resources"};
+                return Status{StatusCode::resource_exhausted,
+                              "cannot reserve participant resources"};
             }
             usage.controlled_bytes += controlled_bytes;
             usage.snapshot_records += snapshot_records;
@@ -58,7 +61,7 @@ class ResourceBudget {
         return account_->usage;
     }
 
-  private:
+   private:
     struct Account {
         explicit Account(Limits limits) : limits(limits) {}
 
@@ -84,4 +87,4 @@ class ResourceBudget {
     const std::shared_ptr<Account> account_;
 };
 
-} // namespace nexora::detail
+}  // namespace nexora::detail

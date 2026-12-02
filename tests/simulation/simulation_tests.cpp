@@ -1,9 +1,9 @@
-#include <nexora/simulation/Simulation.hpp>
+#include <gtest/gtest.h>
 
 #include <array>
 #include <cmath>
-#include <gtest/gtest.h>
 #include <limits>
+#include <nexora/simulation/Simulation.hpp>
 #include <vector>
 
 namespace {
@@ -11,8 +11,10 @@ namespace {
 using namespace nexora;
 
 class TestParticipant final : public ParticipantIF {
-  public:
-    ParticipantId id() const noexcept override { return ParticipantId{1}; }
+   public:
+    ParticipantId id() const noexcept override {
+        return ParticipantId{1};
+    }
 
     std::vector<PortDescriptor> ports() const override {
         FieldDescriptor field;
@@ -32,7 +34,8 @@ class TestParticipant final : public ParticipantIF {
     Status initialize(double initial_time) override {
         ++initializations;
         time = initial_time;
-        return fail_initialize ? Status{StatusCode::execution_failure, "initialization failed"} : Status{};
+        return fail_initialize ? Status{StatusCode::execution_failure, "initialization failed"}
+                               : Status{};
     }
 
     Status finalize() override {
@@ -60,7 +63,7 @@ class TestParticipant final : public ParticipantIF {
     bool fail_finalize = false;
     Simulation* reenter = nullptr;
 
-  private:
+   private:
     Status do_step(const TimeInterval& interval) override {
         EXPECT_DOUBLE_EQ(time, interval.begin);
         ++evaluations;
@@ -129,8 +132,7 @@ TEST(SimulationTest, UsesPublishedConstraintOnTheNextStep) {
         participant.next_maximum = maximum;
         Simulation simulation(participant);
         ASSERT_TRUE(simulation.initialize().ok());
-        const auto status =
-            simulation.run(std::array{0.5, std::nextafter(0.25, 1.0), 0.125});
+        const auto status = simulation.run(std::array{0.5, std::nextafter(0.25, 1.0), 0.125});
         EXPECT_EQ(status.code(), StatusCode::invalid_argument);
         EXPECT_EQ(participant.evaluations, 1);
         EXPECT_EQ(participant.constraint_queries, 2);
@@ -334,4 +336,4 @@ TEST(SimulationTest, RejectedFixedQuantumStepDoesNotPublish) {
     ASSERT_TRUE(simulation.finalize().ok());
 }
 
-} // namespace
+}  // namespace

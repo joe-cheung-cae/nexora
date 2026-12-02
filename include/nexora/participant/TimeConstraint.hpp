@@ -1,11 +1,10 @@
 #pragma once
 
-#include <nexora/core/Status.hpp>
-#include <nexora/core/Time.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <nexora/core/Status.hpp>
+#include <nexora/core/Time.hpp>
 #include <optional>
 
 namespace nexora {
@@ -50,8 +49,8 @@ inline Status validate_time_step(const TimeConstraint& constraint, double step) 
         const double count = step / quantum;
         // Keep a strict fractional-quantum ceiling even at large counts, where
         // an uncapped relative tolerance could accept a half-quantum step.
-        const double tolerance = std::min(0.125, 8.0 * std::numeric_limits<double>::epsilon() *
-                                                     std::max(1.0, std::abs(count)));
+        const double tolerance = std::min(
+            0.125, 8.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::abs(count)));
         // The rounded quotient can lose its fractional part at large counts.
         if (count < 0.5 || count > 0x1p53 ||
             std::abs(std::remainder(step, quantum)) / quantum > tolerance) {
@@ -61,4 +60,4 @@ inline Status validate_time_step(const TimeConstraint& constraint, double step) 
     return {};
 }
 
-} // namespace nexora
+}  // namespace nexora

@@ -16,7 +16,7 @@ enum class StatusCode {
     already_exists
 };
 class Status {
-  public:
+   public:
     Status() = default;
     Status(StatusCode code, std::string message) : code_(code), message_(std::move(message)) {}
     bool ok() const noexcept {
@@ -29,8 +29,8 @@ class Status {
         return message_;
     }
 
-  private:
+   private:
     StatusCode code_ = StatusCode::success;
     std::string message_;
 };
-} // namespace nexora
+}  // namespace nexora

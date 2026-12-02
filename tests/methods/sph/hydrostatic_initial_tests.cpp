@@ -1,4 +1,4 @@
-#include "hydrostatic_tank_fixture.hpp"
+#include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
-#include <gtest/gtest.h>
 #include <iomanip>
 #include <limits>
 #include <locale>
@@ -15,6 +14,8 @@
 #include <methods/sph/Pressure3D.hpp>
 #include <numbers>
 #include <vector>
+
+#include "hydrostatic_tank_fixture.hpp"
 
 namespace {
 using namespace nexora;
@@ -68,8 +69,8 @@ std::vector<Moments> reference_layers(int n, int layers, double dx, double h) {
                         continue;
                     const double inner = std::max(1 - q, 0.);
                     const double outer = std::max(2 - q, 0.);
-                    const double weight = normalization *
-                                          (square(outer) * outer - 4 * square(inner) * inner);
+                    const double weight =
+                        normalization * (square(outer) * outer - 4 * square(inner) * inner);
                     reference.partition += volume * weight;
                     reference.density += conventional_mass((z + k + .5) * dx, dx) * weight;
                     if (r2 > 0)
@@ -105,12 +106,13 @@ void measure(TankCase fixture, std::ostream* csv) {
     const sph::Values densities("initial_tank.density", owned_count);
     const sph::Values pressures("initial_tank.pressure", owned_count);
     const sph::Acceleration3D accelerations("initial_tank.pressure_acceleration", owned_count);
-    const sph::WallAcceleration3D wall_acceleration("initial_tank.wall_acceleration", sources.size());
+    const sph::WallAcceleration3D wall_acceleration("initial_tank.wall_acceleration",
+                                                    sources.size());
     const auto density_status = sph::evaluate_density_3d(exec, neighbors, densities);
     ASSERT_TRUE(density_status.ok()) << density_status.message();
-    const auto pressure_status = sph::evaluate_pressure_3d(
-        exec, neighbors, sph::TaitEos(eos), densities, pressures, accelerations, wall_acceleration,
-        {0, 0, -gravity});
+    const auto pressure_status =
+        sph::evaluate_pressure_3d(exec, neighbors, sph::TaitEos(eos), densities, pressures,
+                                  accelerations, wall_acceleration, {0, 0, -gravity});
     ASSERT_TRUE(pressure_status.ok()) << pressure_status.message();
     const auto reference = reference_layers(fixture.n, layers, dx, fixture.h);
 
@@ -153,13 +155,13 @@ void measure(TankCase fixture, std::ostream* csv) {
             const double outer = std::max(2 - q, 0.);
             const double w = normalization * (outer * outer * outer - 4 * inner * inner * inner);
             const double dz = double(source.position[2]) - position[2];
-            const double gradient = normalization * (3 * outer * outer - 12 * inner * inner) /
-                                    (q * h_squared);
+            const double gradient =
+                normalization * (3 * outer * outer - 12 * inner * inner) / (q * h_squared);
             observed.partition += volume * w;
             observed.density += source.mass * w;
             for (int axis = 0; axis < 3; ++axis)
-                observed.gradient[axis] += volume * dz * gradient *
-                                           (double(source.position[axis]) - position[axis]);
+                observed.gradient[axis] +=
+                    volume * dz * gradient * (double(source.position[axis]) - position[axis]);
             ++observed.count;
         });
         const auto& expected = reference[(id - 1) / (fixture.n * fixture.n)];
@@ -175,8 +177,7 @@ void measure(TankCase fixture, std::ostream* csv) {
         const double expected_pressure =
             tait_b * std::expm1(eos.gamma * std::log(density / eos.reference_density));
         EXPECT_NEAR(pressure, expected_pressure, field_tolerance * tait_b + 1e-8);
-        for (double component : ap)
-            EXPECT_TRUE(std::isfinite(component));
+        for (double component : ap) EXPECT_TRUE(std::isfinite(component));
 
         const double pressure_error =
             pressure - tait_b * std::expm1(eos.gamma * log_density_ratio(position[2]));
@@ -186,11 +187,10 @@ void measure(TankCase fixture, std::ostream* csv) {
         acceleration_error_sum += center.mass * acceleration_error * acceleration_error;
         if (csv)
             *csv << fixture.name << ',' << fixture.n << ',' << dx << ',' << fixture.h << ',' << id
-                 << ',' << position[0] << ',' << position[1] << ',' << position[2]
-                 << ',' << observed.partition << ',' << observed.gradient[0]
-                 << ',' << observed.gradient[1] << ',' << observed.gradient[2] << ',' << density
-                 << ',' << pressure << ',' << ap[0] << ',' << ap[1] << ',' << ap[2]
-                 << ',' << observed.count << '\n';
+                 << ',' << position[0] << ',' << position[1] << ',' << position[2] << ','
+                 << observed.partition << ',' << observed.gradient[0] << ',' << observed.gradient[1]
+                 << ',' << observed.gradient[2] << ',' << density << ',' << pressure << ',' << ap[0]
+                 << ',' << ap[1] << ',' << ap[2] << ',' << observed.count << '\n';
     }
     EXPECT_NEAR(std::sqrt(pressure_error_sum / total_mass), fixture.pressure_rms_pa, 2);
     EXPECT_NEAR(std::sqrt(acceleration_error_sum / total_mass) / gravity,
@@ -220,10 +220,9 @@ WallSet expected_wall(const WallSet& solid, const std::array<real, 3>& position,
     const auto x_center = [dx](const LatticeIndex& index) { return (index[0] + .5L) * dx; };
     const long double min_x = position[0] - 2 * static_cast<long double>(h);
     const long double max_x = position[0] + 2 * static_cast<long double>(h);
-    auto candidate = std::lower_bound(solid.begin(), solid.end(), min_x,
-                                      [&](const auto& index, auto x) {
-                                          return x_center(index) < x;
-                                      });
+    auto candidate =
+        std::lower_bound(solid.begin(), solid.end(), min_x,
+                         [&](const auto& index, auto x) { return x_center(index) < x; });
     for (; candidate != solid.end() && x_center(*candidate) < max_x; ++candidate) {
         const auto& index = *candidate;
         const long double x = x_center(index) - position[0];
@@ -242,8 +241,8 @@ WallSet observed_wall(const sph::CellGrid& grid, std::size_t row, double dx) {
         if (fields.ghost(slot) && d2 < grid.support_radius() * grid.support_radius()) {
             LatticeIndex index;
             for (int axis = 0; axis < 3; ++axis)
-                index[axis] = static_cast<int>(
-                    std::lround(double(fields.position(slot, axis)) / dx - .5));
+                index[axis] =
+                    static_cast<int>(std::lround(double(fields.position(slot, axis)) / dx - .5));
             observed.push_back(index);
         }
     });
@@ -287,16 +286,14 @@ void check_shell(int n, real h, int layers) {
     // Move previously unsupported rows into side, side-edge and bottom-corner support.
     const real mid = 3, inside = static_cast<real>(dx / 16);
     const real aligned = static_cast<real>(mid - dx / 2);
-    const std::array<std::array<real, 3>, 3> moved{
-        std::array{inside, aligned, aligned}, std::array{inside, inside, mid},
-        std::array{inside, inside, inside}};
+    const std::array<std::array<real, 3>, 3> moved{std::array{inside, aligned, aligned},
+                                                   std::array{inside, inside, mid},
+                                                   std::array{inside, inside, inside}};
     const auto first_probe = tank.fluid.size() / 2;
-    for (std::size_t i = 0; i < moved.size(); ++i)
-        all[first_probe + i].position = {mid, mid, mid};
+    for (std::size_t i = 0; i < moved.size(); ++i) all[first_probe + i].position = {mid, mid, mid};
     const Fields distant_fields(all);
     const auto distant = checked(grid.update(exec, distant_fields.get(), 10000));
-    for (std::size_t i = 0; i < moved.size(); ++i)
-        all[first_probe + i].position = moved[i];
+    for (std::size_t i = 0; i < moved.size(); ++i) all[first_probe + i].position = moved[i];
     const auto near = checked(distant.update(exec, Fields(all).get(), 10000));
     const auto restored = checked(near.update(exec, distant_fields.get(), 10000));
     for (std::size_t row = 0; row < near.owned_slots().extent(0); ++row) {
@@ -308,7 +305,7 @@ void check_shell(int n, real h, int layers) {
         EXPECT_EQ(observed_wall(near, row, dx), expected);
         if (layers == 3 && id == first_probe + 1)
             EXPECT_TRUE(std::any_of(expected.begin(), expected.end(),
-                                   [](auto index) { return index[0] == -3; }));
+                                    [](auto index) { return index[0] == -3; }));
     }
     for (const auto* outside : {&distant, &restored})
         for (std::size_t row = 0; row < outside->owned_slots().extent(0); ++row) {
@@ -337,7 +334,8 @@ TEST(SphHydrostaticInitial, AirSideStaysOpen) {
     const std::array<real, 3> probe{.5, 2.5, 5.5};
     EXPECT_FALSE(expected_wall({LatticeIndex{0, 2, n}}, probe, dx, h).empty());
     const auto solid = extended_solid(n);
-    const auto grid = checked(sph::CellGrid::build(Kokkos::Serial{}, Fields(all).get(), 10000, {}, h));
+    const auto grid =
+        checked(sph::CellGrid::build(Kokkos::Serial{}, Fields(all).get(), 10000, {}, h));
     for (std::size_t row = 0; row < grid.owned_slots().extent(0); ++row) {
         const auto slot = grid.owned_slots()(row);
         const auto& p = grid.fields().position;
@@ -370,4 +368,4 @@ TEST(SphHydrostaticInitial, ConventionalMassFourCases) {
         ASSERT_TRUE(csv.good()) << path;
     }
 }
-} // namespace
+}  // namespace

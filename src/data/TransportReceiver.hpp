@@ -1,5 +1,4 @@
 #pragma once
-#include "Permutation.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -7,6 +6,8 @@
 #include <nexora/data/FieldBinding.hpp>
 #include <nexora/data/TransportView.hpp>
 #include <type_traits>
+
+#include "Permutation.hpp"
 
 namespace nexora::detail {
 // Local overwrite into the exact region named by target_ids. The caller owns
@@ -17,7 +18,8 @@ struct TransportReceiver {
                          const WriteField<ValueView>& target, const ReadField<IdView>& target_ids,
                          const FieldStamp& expected_source) {
         if (!Kokkos::is_initialized() || !source || !target.lease_ || !target_ids.lease_)
-            return {StatusCode::invalid_state, "receive requires active CPU transport and field grants"};
+            return {StatusCode::invalid_state,
+                    "receive requires active CPU transport and field grants"};
 
         using Id = std::remove_const_t<typename IdView::value_type>;
         using PayloadMemory = typename TransportView<T, Space>::value_view_type::memory_space;
@@ -29,7 +31,8 @@ struct TransportReceiver {
             return {StatusCode::invalid_argument, "receive IDs must be a rank-1 uint64 field"};
         } else if constexpr (ValueView::rank() != 1 && ValueView::rank() != 2) {
             return {StatusCode::unsupported, "CPU receive requires rank-1 or rank-2 values"};
-        } else if constexpr (!Kokkos::SpaceAccessibility<Kokkos::Serial, PayloadMemory>::accessible ||
+        } else if constexpr (!Kokkos::SpaceAccessibility<Kokkos::Serial,
+                                                         PayloadMemory>::accessible ||
                              !Kokkos::SpaceAccessibility<Kokkos::Serial, ValueMemory>::accessible ||
                              !Kokkos::SpaceAccessibility<Kokkos::Serial, IdMemory>::accessible) {
             return {StatusCode::unsupported, "receive storage is inaccessible to Serial"};
@@ -38,7 +41,7 @@ struct TransportReceiver {
         }
     }
 
-  private:
+   private:
     static bool same_namespace(const FieldDescriptor& left, const FieldDescriptor& right) {
         return !left.entity_set.empty() && left.entity_set == right.entity_set &&
                left.domain_id == right.domain_id && left.association == right.association;
@@ -47,10 +50,12 @@ struct TransportReceiver {
     static bool same_field(const FieldDescriptor& left, const FieldDescriptor& right) {
         return same_namespace(left, right) && left.id == right.id &&
                left.scalar_type == right.scalar_type && left.components == right.components &&
-               left.units == right.units && left.tensor_interpretation == right.tensor_interpretation &&
+               left.units == right.units &&
+               left.tensor_interpretation == right.tensor_interpretation &&
                left.reference_frame == right.reference_frame &&
-               left.pressure_convention == right.pressure_convention && left.measure == right.measure &&
-               left.time_level == right.time_level && left.stage == right.stage;
+               left.pressure_convention == right.pressure_convention &&
+               left.measure == right.measure && left.time_level == right.time_level &&
+               left.stage == right.stage;
     }
 
     static bool same_epoch(const FieldStamp& source, const FieldStamp& target) {
@@ -70,19 +75,24 @@ struct TransportReceiver {
         const auto& stamp = target.stamp();
         const bool ghost = descriptor.ownership == FieldOwnership::ghost;
 
-        if (source.purpose() != TransportPurpose::halo && source.purpose() != TransportPurpose::coupling)
-            return {StatusCode::invalid_argument, "transport purpose is unsupported for local receive"};
+        if (source.purpose() != TransportPurpose::halo &&
+            source.purpose() != TransportPurpose::coupling)
+            return {StatusCode::invalid_argument,
+                    "transport purpose is unsupported for local receive"};
         if (descriptor.access != FieldAccess::overwrite || stamp.accepted ||
             (source.purpose() == TransportPurpose::halo && !ghost) ||
             (!ghost && stamp.trial == TrialEpoch{}))
-            return {StatusCode::invalid_state, "receive needs overwrite access to a trial or ghost region"};
+            return {StatusCode::invalid_state,
+                    "receive needs overwrite access to a trial or ghost region"};
 
         auto id_stamp = target_ids.stamp();
         id_stamp.storage_incarnation = stamp.storage_incarnation;
-        if (source.stamp() != expected_source || id_stamp != stamp || !same_epoch(source.stamp(), stamp))
+        if (source.stamp() != expected_source || id_stamp != stamp ||
+            !same_epoch(source.stamp(), stamp))
             return {StatusCode::invalid_state, "receive field stamps are stale or incompatible"};
 
-        if (!same_field(source.descriptor(), descriptor) || !same_namespace(descriptor, id_descriptor))
+        if (!same_field(source.descriptor(), descriptor) ||
+            !same_namespace(descriptor, id_descriptor))
             return {StatusCode::invalid_argument, "receive field semantics or ID namespace differ"};
         if (target_ids.component_axes_[0] || id_descriptor.units != "1")
             return {StatusCode::invalid_argument, "receive IDs must be unitless entity scalars"};
@@ -93,7 +103,8 @@ struct TransportReceiver {
                 return {StatusCode::invalid_argument, "rank-1 receive needs an entity axis"};
         } else {
             if (target.component_axes_[0] == target.component_axes_[1])
-                return {StatusCode::invalid_argument, "rank-2 receive needs one entity and one component axis"};
+                return {StatusCode::invalid_argument,
+                        "rank-2 receive needs one entity and one component axis"};
             entity_axis = target.component_axes_[0] ? 1 : 0;
         }
 
@@ -110,8 +121,8 @@ struct TransportReceiver {
             const EntityNamespace source_namespace{source.descriptor().domain_id,
                                                    source.descriptor().association,
                                                    source.descriptor().entity_set};
-            const EntityNamespace destination_namespace{descriptor.domain_id, descriptor.association,
-                                                        descriptor.entity_set};
+            const EntityNamespace destination_namespace{
+                descriptor.domain_id, descriptor.association, descriptor.entity_set};
             auto mapping = match_entity_ids(exec, source_namespace, source_ids,
                                             destination_namespace, destination_ids);
             if (!mapping.ok())
@@ -146,4 +157,4 @@ struct TransportReceiver {
         }
     }
 };
-} // namespace nexora::detail
+}  // namespace nexora::detail

@@ -29,7 +29,8 @@ struct StructureConfig {
     FieldStamp stamp;
 };
 
-template <class View> struct StructureField {
+template <class View>
+struct StructureField {
     View values;
     detail::FieldIssuer issuer;
     ReadField<View> grant;
@@ -48,8 +49,8 @@ struct StructureBank {
     StructureField<ConstStructureValues> x, q, history;
 
     StructureBank(ConstructionKey, detail::EntityOrder, detail::CsrAdjacency, FieldStamp,
-                  const std::array<FieldDescriptor, 4>&, ConstStructureValues,
-                  ConstStructureValues, ConstStructureValues);
+                  const std::array<FieldDescriptor, 4>&, ConstStructureValues, ConstStructureValues,
+                  ConstStructureValues);
     void close() noexcept;
 };
 
@@ -57,9 +58,9 @@ struct StructureBank {
 // bank. Existing snapshots retain their grants; fresh old bindings are closed.
 // The owner and all snapshots must be destroyed before Kokkos finalization.
 class StructureState {
-  public:
+   public:
     static Result<std::unique_ptr<StructureState>> create(const Kokkos::Serial&,
-                                                         const StructureConfig&);
+                                                          const StructureConfig&);
     ~StructureState();
     StructureState(const StructureState&) = delete;
     StructureState& operator=(const StructureState&) = delete;
@@ -70,10 +71,10 @@ class StructureState {
     // Explicit supplied values, not a solver or a window lifecycle.
     Status commit_values(std::span<const real>);
 
-  private:
+   private:
     StructureState(const Kokkos::Serial&, std::shared_ptr<StructureBank>);
     void publish(std::shared_ptr<StructureBank>) noexcept;
     Kokkos::Serial exec_;
     std::shared_ptr<StructureBank> accepted_;
 };
-} // namespace nexora::reference
+}  // namespace nexora::reference

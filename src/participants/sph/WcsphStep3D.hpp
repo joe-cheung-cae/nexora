@@ -1,17 +1,16 @@
 #pragma once
 
-#include "Geometry3D.hpp"
-
+#include <functional>
 #include <methods/sph/Continuity3D.hpp>
 #include <methods/sph/PrescribedMovingWall3D.hpp>
 #include <methods/sph/Verlet3D.hpp>
 #include <nexora/core/Time.hpp>
 #include <nexora/data/FieldBinding.hpp>
-
-#include <functional>
 #include <optional>
 #include <variant>
 #include <vector>
+
+#include "Geometry3D.hpp"
 
 namespace nexora::sph {
 
@@ -24,7 +23,8 @@ using WallPhases3D = Kokkos::View<const WallPhase3D*, Kokkos::HostSpace>;
 
 /// Owns the fluid read leases and storage reservations transferred to history on commit.
 struct FluidTimeLevel3D {
-    detail::ResourceBudget::Ticket density_storage, velocity_storage, acceleration_storage, rate_storage;
+    detail::ResourceBudget::Ticket density_storage, velocity_storage, acceleration_storage,
+        rate_storage;
     std::optional<ReadField<Values::const_type>> density;
     std::optional<ReadField<Velocity3D::const_type>> velocity, acceleration;
 };
@@ -33,7 +33,8 @@ struct FluidTimeLevel3D {
 struct IntegrationHistory3D : FluidTimeLevel3D {
     DensityRate3D::const_type density_rate;
     detail::ResourceBudget::Ticket row_storage;
-    Geometry3D::Indices previous_row; // Current owned row -> same ID at the preceding level; empty = identity.
+    Geometry3D::Indices
+        previous_row;  // Current owned row -> same ID at the preceding level; empty = identity.
     double step_duration{};
     unsigned centered_steps{};
 };
@@ -60,26 +61,29 @@ using BindFields3D = std::function<Status(FieldGroup3D, const FieldWrite3D&,
                                           const std::function<bool()>& evict_unused)>;
 
 class WcsphStep3D {
-  public:
+   public:
     WcsphStep3D(const Kokkos::Serial&, const detail::ResourceBudget&, std::size_t max_cells,
                 WcsphVerletParameters);
     Status initialize_state(const ParticleFields3D&, const Velocity3D::const_type&,
-                            const Values::const_type&, const std::vector<SphBoundary::WallGroupInput3D>&,
-                            WcsphState3D&, const BindFields3D&);
+                            const Values::const_type&,
+                            const std::vector<SphBoundary::WallGroupInput3D>&, WcsphState3D&,
+                            const BindFields3D&);
     // ParticipantIF::step admits a finite positive duration within the published CFL/wall limit.
     Status try_step(const TimeInterval&, const WcsphState3D& current, WcsphState3D& candidate,
                     const BindFields3D&);
     void release_workspace() noexcept;
 
-  private:
+   private:
     friend struct WcsphTestAccess;
     friend class WcsphParticipant3D;
     using Ticket = detail::ResourceBudget::Ticket;
-    template <class V> struct Buffer {
+    template <class V>
+    struct Buffer {
         Ticket ticket;
         V values;
     };
-    /// Reusable position storage. A reordered candidate may take ownership until its geometry is released.
+    /// Reusable position storage. A reordered candidate may take ownership until its geometry is
+    /// released.
     std::optional<Buffer<Velocity3D>> trial_positions_;
     bool release_position_buffer() noexcept;
     Result<Ticket> reserve_storage(std::size_t bytes);
@@ -109,18 +113,21 @@ class WcsphStep3D {
         const SphBoundary::PrescribedMovingWall3D& boundary;
     };
     std::optional<MovingWallParticle> moving_wall_particle(std::uint64_t particle_id) const;
-    void write_wall_positions(const ParticleFields3D&, const WallMotions&, const Velocity3D& output) const;
+    void write_wall_positions(const ParticleFields3D&, const WallMotions&,
+                              const Velocity3D& output) const;
     double committed_wall_phase(std::uint64_t particle_id, const WallPhases3D&) const;
 
     std::unique_ptr<CellGrid> committed_grid_;
 
     WallMotions advance_wall_motion(const WcsphState3D&, double duration, WcsphState3D&);
-    std::unique_ptr<CellGrid> advance_positions_and_update_neighbors(
-        const WcsphState3D&, real dt, const WallMotions&, WcsphState3D&);
-    real advance_density_and_velocity(const WcsphState3D&, double duration, WcsphState3D&, const BindFields3D&);
+    std::unique_ptr<CellGrid> advance_positions_and_update_neighbors(const WcsphState3D&, real dt,
+                                                                     const WallMotions&,
+                                                                     WcsphState3D&);
+    real advance_density_and_velocity(const WcsphState3D&, double duration, WcsphState3D&,
+                                      const BindFields3D&);
     Buffer<Geometry3D::Indices::non_const_type> fluid_rows_by_slot(const CellGrid&);
     void evaluate_density_rate(WcsphState3D&, const CellGrid&, const WallMotions&);
-    void evaluate_pressure_acceleration(WcsphState3D&, const CellGrid&, const BindFields3D&, const WallMotions&,
-                                        bool initial_density = false);
+    void evaluate_pressure_acceleration(WcsphState3D&, const CellGrid&, const BindFields3D&,
+                                        const WallMotions&, bool initial_density = false);
 };
-} // namespace nexora::sph
+}  // namespace nexora::sph

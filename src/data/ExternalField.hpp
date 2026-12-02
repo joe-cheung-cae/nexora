@@ -1,15 +1,16 @@
 #pragma once
-#include "FieldIssuer.hpp"
-
 #include <limits>
 #include <new>
+
+#include "FieldIssuer.hpp"
 
 namespace nexora::detail {
 // The adapter supplies the real allocation base and capacity. It must finish
 // producer work before import and prevent resize, free, or out-of-band writes
 // until the issuer and all its grants are released.
-template <class T> class ExternalField {
-  public:
+template <class T>
+class ExternalField {
+   public:
     using view_type = Kokkos::View<T*, Kokkos::LayoutStride, Kokkos::HostSpace,
                                    Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
 
@@ -19,7 +20,8 @@ template <class T> class ExternalField {
         if (auto valid = FieldIssuer::check_accessibility<view_type>(); !valid.ok())
             return valid;
         if (!data || owner.get() != data || owner.use_count() == 0)
-            return Status{StatusCode::invalid_argument, "external owner must retain the allocation base"};
+            return Status{StatusCode::invalid_argument,
+                          "external owner must retain the allocation base"};
 
         const auto address = reinterpret_cast<std::uintptr_t>(data);
         if (address % alignof(T) != 0 ||
@@ -31,9 +33,8 @@ template <class T> class ExternalField {
 
         const std::array axes{FieldAxis{entities, false}};
         const std::array strides{stride};
-        if (auto valid = FieldIssuer::validate_shape(strides, axes, 1,
-                                                     sizeof(T), alignof(T), data, data,
-                                                     accessible_bytes);
+        if (auto valid = FieldIssuer::validate_shape(strides, axes, 1, sizeof(T), alignof(T), data,
+                                                     data, accessible_bytes);
             !valid.ok())
             return valid;
 
@@ -57,7 +58,7 @@ template <class T> class ExternalField {
     }
 
     Result<ReadField<view_type>> read(FieldDescriptor descriptor, const FieldStamp& expected,
-                                    const FieldBindingSpec& spec) const {
+                                      const FieldBindingSpec& spec) const {
         return issuer_.read(view_, std::move(descriptor), expected, spec);
     }
 
@@ -67,17 +68,17 @@ template <class T> class ExternalField {
     }
 
     Result<WriteField<view_type>> write(FieldDescriptor descriptor, const FieldStamp& expected,
-                                      const FieldBindingSpec& spec, FieldAccess access) const
-        requires (!std::is_const_v<T>)
+                                        const FieldBindingSpec& spec, FieldAccess access) const
+        requires(!std::is_const_v<T>)
     {
         return issuer_.write(view_, std::move(descriptor), expected, spec, access);
     }
 
-  private:
+   private:
     ExternalField(FieldIssuer issuer, view_type view)
         : issuer_(std::move(issuer)), view_(std::move(view)) {}
 
     FieldIssuer issuer_;
     view_type view_;
 };
-} // namespace nexora::detail
+}  // namespace nexora::detail

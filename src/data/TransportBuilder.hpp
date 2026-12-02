@@ -25,7 +25,8 @@ struct TransportBuilder {
         constexpr auto max_size = std::numeric_limits<std::size_t>::max();
         constexpr auto id_bytes = sizeof(std::uint64_t);
         if (components == 0 || components > (max_size - id_bytes) / sizeof(T))
-            return Status{StatusCode::invalid_argument, "transport component count exceeds size capacity"};
+            return Status{StatusCode::invalid_argument,
+                          "transport component count exceeds size capacity"};
         const auto bytes_per_entity = id_bytes + components * sizeof(T);
         if (entities > max_size / bytes_per_entity)
             return Status{StatusCode::invalid_argument, "transport payload exceeds size capacity"};
@@ -58,7 +59,7 @@ struct TransportBuilder {
         }
     }
 
-  private:
+   private:
     template <class ValueView, class IdView>
     static auto pack(const Kokkos::Serial& exec, TransportPurpose purpose,
                      ReadField<ValueView>& values, ReadField<IdView>& ids, SourceLifetime lifetime,
@@ -70,12 +71,14 @@ struct TransportBuilder {
         const auto& id_descriptor = ids.descriptor();
 
         if (ids.component_axes_[0] || id_descriptor.units != "1")
-            return Status{StatusCode::invalid_argument, "stable IDs must be unitless entity scalars"};
+            return Status{StatusCode::invalid_argument,
+                          "stable IDs must be unitless entity scalars"};
         if (value_descriptor.entity_set.empty() ||
             value_descriptor.entity_set != id_descriptor.entity_set ||
             value_descriptor.domain_id != id_descriptor.domain_id ||
             value_descriptor.association != id_descriptor.association)
-            return Status{StatusCode::invalid_argument, "transport and stable ID namespaces differ"};
+            return Status{StatusCode::invalid_argument,
+                          "transport and stable ID namespaces differ"};
         auto id_stamp = ids.stamp();
         id_stamp.storage_incarnation = values.stamp().storage_incarnation;
         if (id_stamp != values.stamp())
@@ -84,7 +87,8 @@ struct TransportBuilder {
         std::size_t entity_axis = 0;
         if constexpr (ValueView::rank() == 1) {
             if (values.component_axes_[0])
-                return Status{StatusCode::invalid_argument, "rank-1 transport needs an entity axis"};
+                return Status{StatusCode::invalid_argument,
+                              "rank-1 transport needs an entity axis"};
         } else {
             if (values.component_axes_[0] == values.component_axes_[1])
                 return Status{StatusCode::invalid_argument,
@@ -106,14 +110,15 @@ struct TransportBuilder {
             std::unordered_set<std::uint64_t> unique_ids;
             for (std::size_t i = 0; i < entities; ++i) {
                 if (!unique_ids.insert(source_ids(i)).second)
-                    return Status{StatusCode::invalid_argument, "transport stable IDs are not unique"};
+                    return Status{StatusCode::invalid_argument,
+                                  "transport stable IDs are not unique"};
             }
 
             Kokkos::View<std::uint64_t*, Kokkos::HostSpace> packed_ids(
                 Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "transport.ids"), entities);
             Kokkos::View<T**, Kokkos::LayoutRight, Kokkos::HostSpace> packed_values(
-                Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "transport.values"),
-                entities, components);
+                Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "transport.values"), entities,
+                components);
             using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
             Kokkos::parallel_for(
                 "transport.pack", Policy(exec, 0, entities), KOKKOS_LAMBDA(const std::size_t i) {
@@ -140,4 +145,4 @@ struct TransportBuilder {
         }
     }
 };
-} // namespace nexora::detail
+}  // namespace nexora::detail

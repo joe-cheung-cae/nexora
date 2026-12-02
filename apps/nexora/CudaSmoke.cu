@@ -48,7 +48,7 @@ __global__ void twice(int* value) {
     *value *= 2;
 }
 
-} // namespace
+}  // namespace
 
 int cuda_smoke() {
     int devices = 0;

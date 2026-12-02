@@ -1,24 +1,23 @@
 #include "ReferenceCommand.hpp"
 
-#include "BuildInfo.hpp"
-#include "ReferenceCase.hpp"
-
 #include <Kokkos_Core.hpp>
-#include <nexora/core/Real.hpp>
-#include <nexora/core/Status.hpp>
-#include <nexora/simulation/Simulation.hpp>
-#include <participants/reference/Participant.hpp>
-
 #include <cstddef>
 #include <exception>
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <nexora/core/Real.hpp>
+#include <nexora/core/Status.hpp>
+#include <nexora/simulation/Simulation.hpp>
+#include <participants/reference/Participant.hpp>
 #include <sstream>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include "BuildInfo.hpp"
+#include "ReferenceCase.hpp"
 
 namespace nexora::cli {
 namespace {
@@ -133,11 +132,12 @@ int run_reference_case(ReferenceCase input) {
     return std::cout.flush() ? 0 : 1;
 }
 
-} // namespace
+}  // namespace
 
 int reference_command(ReferenceCommand command, const char* path) try {
     if (command == ReferenceCommand::run_fixture && !NEXORA_REFERENCE_TEST_FIXTURE) {
-        std::cerr << "controlled reference fixture execution requires a build with BUILD_TESTING enabled\n";
+        std::cerr << "controlled reference fixture execution requires a build with BUILD_TESTING "
+                     "enabled\n";
         return 2;
     }
     auto input = load_reference_case(path);
@@ -146,21 +146,22 @@ int reference_command(ReferenceCommand command, const char* path) try {
         return 2;
     }
     switch (command) {
-    case ReferenceCommand::validate:
-        std::cout << "valid=true\n";
-        return std::cout.flush() ? 0 : 1;
-    case ReferenceCommand::plan:
-        print_plan(input.value());
-        return std::cout.flush() ? 0 : 1;
-    case ReferenceCommand::run:
-        if (!build_info::reference_validated) {
-            std::cerr << "reference Serial profile requires validation evidence for this build\n";
-            return 2;
-        }
-        return run_reference_case(std::move(input).value());
-    case ReferenceCommand::run_fixture:
-        std::cerr << "running controlled reference fixture\n";
-        return run_reference_case(std::move(input).value());
+        case ReferenceCommand::validate:
+            std::cout << "valid=true\n";
+            return std::cout.flush() ? 0 : 1;
+        case ReferenceCommand::plan:
+            print_plan(input.value());
+            return std::cout.flush() ? 0 : 1;
+        case ReferenceCommand::run:
+            if (!build_info::reference_validated) {
+                std::cerr
+                    << "reference Serial profile requires validation evidence for this build\n";
+                return 2;
+            }
+            return run_reference_case(std::move(input).value());
+        case ReferenceCommand::run_fixture:
+            std::cerr << "running controlled reference fixture\n";
+            return run_reference_case(std::move(input).value());
     }
     return 2;
 } catch (const std::exception& error) {
@@ -168,4 +169,4 @@ int reference_command(ReferenceCommand command, const char* path) try {
     return 1;
 }
 
-} // namespace nexora::cli
+}  // namespace nexora::cli

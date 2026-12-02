@@ -1,8 +1,9 @@
 #include <gtest/gtest.h>
+
 #include <Kokkos_Core.hpp>
-#include <nexora/core/Real.hpp>
 #include <array>
 #include <data/FieldIssuer.hpp>
+#include <nexora/core/Real.hpp>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
@@ -26,13 +27,10 @@ static_assert(!std::is_copy_constructible_v<WriteLease> &&
 static_assert(!std::is_copy_constructible_v<ReadBinding>);
 static_assert(!std::is_copy_constructible_v<WriteBinding>);
 static_assert(!HasRvalueView<ReadBinding> && !HasRvalueView<WriteBinding>);
-static_assert(std::is_same_v<decltype(std::declval<const ReadBinding&>().view()),
-                             SerialView::const_type>);
 static_assert(
-    !std::is_assignable_v<decltype(std::declval<const ReadBinding&>().view()(0)), real>);
-static_assert(
-    std::is_assignable_v<decltype(std::declval<const WriteBinding&>().view()(0)), real>);
-
+    std::is_same_v<decltype(std::declval<const ReadBinding&>().view()), SerialView::const_type>);
+static_assert(!std::is_assignable_v<decltype(std::declval<const ReadBinding&>().view()(0)), real>);
+static_assert(std::is_assignable_v<decltype(std::declval<const WriteBinding&>().view()(0)), real>);
 
 FieldDescriptor descriptor(std::size_t components = 1,
                            FieldAccess access = FieldAccess::overwrite) {
@@ -154,16 +152,17 @@ TEST(FieldBinding, LayoutsAndAllocationAliases) {
         ASSERT_TRUE(reader.ok()) << reader.status().message();
         ASSERT_EQ(reader.value().view().stride(0), 2);
         ASSERT_FALSE(FieldIssuer::create_at_validated_time(second, trial_stamp()).ok());
-        ASSERT_TRUE(!right_issuer.value()
-                    .write(second, second_field, right_stamp, column_spec, FieldAccess::overwrite)
-                    .ok());
+        ASSERT_TRUE(
+            !right_issuer.value()
+                 .write(second, second_field, right_stamp, column_spec, FieldAccess::overwrite)
+                 .ok());
         ASSERT_TRUE(left_issuer.value()
-                   .write(left, matrix_field, left_stamp, matrix_spec, FieldAccess::overwrite)
-                   .ok());
+                        .write(left, matrix_field, left_stamp, matrix_spec, FieldAccess::overwrite)
+                        .ok());
     }
     {
         auto writer = right_issuer.value().write(second, second_field, right_stamp, column_spec,
-                                                FieldAccess::overwrite);
+                                                 FieldAccess::overwrite);
         ASSERT_TRUE(writer.ok()) << writer.status().message();
         ASSERT_FALSE(right_issuer.value().read(first, first_field, right_stamp, column_spec).ok());
     }
@@ -188,15 +187,16 @@ TEST(FieldBinding, LayoutsAndAllocationAliases) {
     auto empty_read = right_issuer.value().read(empty, first_field, right_stamp, empty_spec);
     ASSERT_TRUE(empty_read.ok()) << empty_read.status().message();
     ASSERT_EQ(empty_read.value().view().extent(0), 0);
-    ASSERT_TRUE(!right_issuer.value()
-                .read(empty, first_field, right_stamp, {Association::particle, "s", empty_axes})
-                .ok());
+    ASSERT_TRUE(
+        !right_issuer.value()
+             .read(empty, first_field, right_stamp, {Association::particle, "s", empty_axes})
+             .ok());
 
     SerialView empty_allocation("empty field", 0);
     auto empty_issuer = FieldIssuer::create_at_validated_time(empty_allocation, trial_stamp());
     ASSERT_TRUE(empty_issuer.ok()) << empty_issuer.status().message();
     auto empty_binding = empty_issuer.value().read(empty_allocation, first_field,
-                                                  empty_issuer.value().stamp(), empty_spec);
+                                                   empty_issuer.value().stamp(), empty_spec);
     ASSERT_TRUE(empty_binding.ok()) << empty_binding.status().message();
     ASSERT_EQ(empty_binding.value().view().extent(0), 0);
 }
@@ -215,7 +215,8 @@ TEST(FieldBinding, Rejection) {
     const std::array wrong_rank{FieldAxis{4, false}, FieldAxis{1, true}};
     ASSERT_FALSE(issuer.read(values, field, stamp, {Association::node, "m", axes}).ok());
     ASSERT_FALSE(issuer.read(values, field, stamp, {Association::particle, "s", axes}).ok());
-    ASSERT_FALSE(issuer.read(values, field, stamp, {Association::particle, "m", wrong_extent}).ok());
+    ASSERT_FALSE(
+        issuer.read(values, field, stamp, {Association::particle, "m", wrong_extent}).ok());
     ASSERT_FALSE(issuer.read(values, field, stamp, {Association::particle, "m", wrong_rank}).ok());
 
     auto invalid_field = field;
@@ -253,7 +254,8 @@ TEST(FieldBinding, Rejection) {
 
     using Borrowed = Kokkos::View<real*, Kokkos::Serial, Kokkos::MemoryUnmanaged>;
     const Borrowed borrowed(values.data(), 4);
-    ASSERT_EQ(FieldIssuer::create_at_validated_time(borrowed, trial_stamp()).status().code(), StatusCode::unsupported);
+    ASSERT_EQ(FieldIssuer::create_at_validated_time(borrowed, trial_stamp()).status().code(),
+              StatusCode::unsupported);
     ASSERT_EQ(issuer.read(borrowed, field, stamp, spec).status().code(), StatusCode::unsupported);
 
     auto accepted_stamp = trial_stamp();
@@ -265,12 +267,12 @@ TEST(FieldBinding, Rejection) {
     accepted_stamp = accepted_issuer.value().stamp();
     ASSERT_TRUE(accepted_issuer.value().read(accepted, field, accepted_stamp, spec).ok());
     ASSERT_TRUE(!accepted_issuer.value()
-                .write(accepted, field, accepted_stamp, spec, FieldAccess::overwrite)
-                .ok());
+                     .write(accepted, field, accepted_stamp, spec, FieldAccess::overwrite)
+                     .ok());
     ASSERT_TRUE(!accepted_issuer.value()
-                .write(accepted, descriptor(1, FieldAccess::accumulate), accepted_stamp, spec,
-                       FieldAccess::accumulate)
-                .ok());
+                     .write(accepted, descriptor(1, FieldAccess::accumulate), accepted_stamp, spec,
+                            FieldAccess::accumulate)
+                     .ok());
 
     SerialView storage("const registration", 4);
     const SerialView::const_type const_storage = storage;
@@ -310,12 +312,16 @@ TEST(FieldBinding, MoveAssignment) {
             moved_from_rejected = true;
         }
         ASSERT_TRUE(moved_from_rejected);
-        ASSERT_TRUE(first_issuer.value().write(first, field, first_stamp, spec, FieldAccess::overwrite).ok());
+        ASSERT_TRUE(first_issuer.value()
+                        .write(first, field, first_stamp, spec, FieldAccess::overwrite)
+                        .ok());
         auto blocked =
             second_issuer.value().write(second, field, second_stamp, spec, FieldAccess::overwrite);
         ASSERT_EQ(blocked.status().code(), StatusCode::invalid_state);
     }
-    ASSERT_TRUE(second_issuer.value().write(second, field, second_stamp, spec, FieldAccess::overwrite).ok());
+    ASSERT_TRUE(second_issuer.value()
+                    .write(second, field, second_stamp, spec, FieldAccess::overwrite)
+                    .ok());
 }
 
 TEST(FieldBinding, CloseAndLeaseLifetime) {
@@ -355,4 +361,4 @@ TEST(FieldBinding, CloseAndLeaseLifetime) {
     values = SerialView{};
     ASSERT_EQ(retained->view()(0), real{42});
 }
-} // namespace
+}  // namespace
