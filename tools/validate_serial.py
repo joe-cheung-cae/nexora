@@ -603,6 +603,7 @@ def verify_precision(args, profile, precision):
         "nexora_sph_tests.SphLeptonWall.LinearVelocityAndAngularSpeedConvergeAtFirstOrder",
         "nexora_sph_tests.SphLeptonWall.FailedAdamiEndpointPreservesPoseAndRatesForShorterRetry",
         "nexora_sph_tests.SphLeptonWall.RejectsInvalidExpressionAndUnknownVariable",
+        "nexora_sph_tests.SphLeptonWallDeathTest.FirstFunctionLookupRecoversFromAllocationFailure",
         "nexora_sph_tests.SphLeptonWall.SamplesAngularDerivativesAtPhysicalTime",
         "nexora_sph_tests.SphLeptonWall.MatchesAcceptedPhysicalClockAtLargeOrigin",
         "nexora_sph_tests.SphLeptonWall.FailedPrepareDiscardsCandidateAndPreservesInitialPose",

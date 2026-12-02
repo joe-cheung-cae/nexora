@@ -54,6 +54,9 @@ individual source copyright and MIT notices in redistribution.
   and complete token consumption. Upstream silently accepted malformed or
   out-of-range numeric tokens; `'.'`, `'1e+'`, `'1e2.3'` and `'1e999'`
   now throw using the existing parse-error path.
+- Construct the immutable built-in function table during function-local static
+  initialization. An allocation failure propagates and a later parse retries
+  construction of the complete table.
 
 `MSVC_erfc.h` is retained unchanged because `Operation.cpp` includes it;
 its pre-VC2013 fallback is inactive under the required C++20 toolchains.
@@ -71,3 +74,7 @@ Nexora's Windows MSVC 19.38.33133 Release builds compiled this target and ran
 the displacement and velocity expression pistons in both float and double.
 The [motion-driver validation](../../validation/sph/velocity-driven-wall-serial.md)
 records the measured errors, pass criteria and remaining piston regression.
+
+At `2026-12-02T08:31:59+08:00`, reverse-applying the updated patch restored
+all 15 manifest hashes. Applying it again with automatic line-ending conversion
+disabled reproduced all 15 vendored files byte-for-byte.
