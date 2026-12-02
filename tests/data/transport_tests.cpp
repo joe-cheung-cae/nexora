@@ -80,9 +80,10 @@ FieldStamp trial_stamp() {
 }
 
 TEST(Transport, ExternalValidation) {
-    auto storage = std::make_shared<real[]>(6);
+    constexpr std::size_t segment_size = 6;
+    auto storage = std::make_shared<real[]>(2 * segment_size);
     auto* base = storage.get();
-    const auto bytes = 6 * sizeof(real);
+    const auto bytes = segment_size * sizeof(real);
     const std::shared_ptr<const void> owner(storage, base);
     using External = ExternalField<real>;
     ASSERT_FALSE(External::create(base, 3, 2, bytes, {}, trial_stamp()).ok());
@@ -107,14 +108,20 @@ TEST(Transport, ExternalValidation) {
     const auto descriptor = field(FieldOwnership::external);
     auto invalid_stamp = trial_stamp();
     invalid_stamp.valid_until = 0.0;
-    ASSERT_FALSE(External::create(base, 3, 2, bytes, owner, invalid_stamp).ok());
+    EXPECT_EQ(External::create(base, 3, 2, bytes, owner, invalid_stamp).status().code(),
+              StatusCode::invalid_argument);
+    invalid_stamp = trial_stamp();
+    invalid_stamp.time.physical_time = std::numeric_limits<double>::infinity();
+    EXPECT_EQ(External::create(base, 3, 2, bytes, owner, invalid_stamp).status().code(),
+              StatusCode::invalid_argument);
 
     auto imported = take(External::create(base, 3, 2, bytes, owner, trial_stamp()));
     ASSERT_TRUE(External::create(base, 3, 2, bytes, owner, trial_stamp()).status().code() ==
            StatusCode::already_exists);
-    const std::shared_ptr<const void> overlapping(storage, base + 1);
-    ASSERT_TRUE(!External::create(base + 1, 3, 1, bytes - sizeof(real), overlapping, trial_stamp())
-                .ok());
+    auto* const adjacent = base + segment_size;
+    const std::shared_ptr<const void> same_owner(storage, adjacent);
+    EXPECT_EQ(External::create(adjacent, 3, 1, bytes, same_owner, trial_stamp()).status().code(),
+              StatusCode::already_exists);
     auto retaining_owner = std::make_shared<decltype(storage)>(storage);
     const std::shared_ptr<const void> independent_owner(retaining_owner, base + 1);
     ASSERT_TRUE(owner.owner_before(independent_owner) || independent_owner.owner_before(owner));
@@ -156,16 +163,16 @@ TEST(Transport, ManagedExternalOverlap) {
     auto* const data = storage->data();
     const std::shared_ptr<const void> alias(storage, data);
     {
-        auto managed = take(FieldIssuer::create(*storage, trial_stamp()));
+        auto managed = take(FieldIssuer::create_at_validated_time(*storage, trial_stamp()));
         ASSERT_TRUE(!ExternalField<real>::create(data, 4, 1, 4 * sizeof(real), alias,
                                               trial_stamp()).ok());
     }
     {
         auto external = take(ExternalField<real>::create(data, 4, 1, 4 * sizeof(real), alias,
                                                            trial_stamp()));
-        ASSERT_FALSE(FieldIssuer::create(*storage, trial_stamp()).ok());
+        ASSERT_FALSE(FieldIssuer::create_at_validated_time(*storage, trial_stamp()).ok());
     }
-    ASSERT_TRUE(FieldIssuer::create(*storage, trial_stamp()).ok());
+    ASSERT_TRUE(FieldIssuer::create_at_validated_time(*storage, trial_stamp()).ok());
 }
 
 TEST(Transport, ConsumerCompletion) {
@@ -279,8 +286,8 @@ TEST(Transport, PackComponents) {
     }
     const std::array values_axes{FieldAxis{2, true}, FieldAxis{3}};
     const std::array id_axes{FieldAxis{3}};
-    auto values_issuer = take(FieldIssuer::create(values, trial_stamp()));
-    auto ids_issuer = take(FieldIssuer::create(ids, trial_stamp()));
+    auto values_issuer = take(FieldIssuer::create_at_validated_time(values, trial_stamp()));
+    auto ids_issuer = take(FieldIssuer::create_at_validated_time(ids, trial_stamp()));
     auto packed = take(TransportBuilder::prepare(
         exec, TransportPurpose::coupling,
         take(values_issuer.read(values, field(FieldOwnership::owned, 2), values_issuer.stamp(),
@@ -314,8 +321,8 @@ TEST(Transport, PrepareRejectionAndRetry) {
     const FieldBindingSpec value_spec{Association::particle, "m", axes};
     const FieldBindingSpec ids_spec{Association::particle, "1", axes};
     const auto descriptor = field();
-    auto values_issuer = take(FieldIssuer::create(values, trial_stamp()));
-    auto short_issuer = take(FieldIssuer::create(short_ids, trial_stamp()));
+    auto values_issuer = take(FieldIssuer::create_at_validated_time(values, trial_stamp()));
+    auto short_issuer = take(FieldIssuer::create_at_validated_time(short_ids, trial_stamp()));
 
     auto with_ids = [&](const FieldIssuer& issuer, FieldDescriptor ids_descriptor,
                         TransportPurpose purpose = TransportPurpose::coupling) {
@@ -327,11 +334,11 @@ TEST(Transport, PrepareRejectionAndRetry) {
     {
         auto different_layout = trial_stamp();
         different_layout.layout = LayoutVersion{1};
-        auto stale_issuer = take(FieldIssuer::create(ids, different_layout));
+        auto stale_issuer = take(FieldIssuer::create_at_validated_time(ids, different_layout));
         ASSERT_FALSE(with_ids(stale_issuer, id_field()).ok());
     }
 
-    auto ids_issuer = take(FieldIssuer::create(ids, trial_stamp()));
+    auto ids_issuer = take(FieldIssuer::create_at_validated_time(ids, trial_stamp()));
     ASSERT_FALSE(with_ids(ids_issuer, id_field(), static_cast<TransportPurpose>(255)).ok());
     auto foreign_ids = id_field();
     foreign_ids.entity_set = "foreign particles";
@@ -366,7 +373,7 @@ TEST(Transport, EmptyTransport) {
     auto values = take(ExternalField<real>::create(backing.get(), 0, 1, sizeof(real), backing,
                                                      trial_stamp()));
     Kokkos::View<Id*, Kokkos::Serial> ids("empty ids", 0);
-    auto ids_issuer = take(FieldIssuer::create(ids, trial_stamp()));
+    auto ids_issuer = take(FieldIssuer::create_at_validated_time(ids, trial_stamp()));
     const std::array axes{FieldAxis{0}};
     auto empty = take(TransportBuilder::prepare(
         exec, TransportPurpose::coupling,

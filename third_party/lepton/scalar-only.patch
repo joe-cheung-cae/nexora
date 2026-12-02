@@ -1,0 +1,159 @@
+diff --git a/include/Lepton.h b/include/Lepton.h
+index 5287921..4ba77af 100644
+--- a/include/Lepton.h
++++ b/include/Lepton.h
+@@ -30,7 +30,6 @@
+  * USE OR OTHER DEALINGS IN THE SOFTWARE.                                     *
+  * -------------------------------------------------------------------------- */
+ 
+-#include "lepton/CompiledExpression.h"
+ #include "lepton/CustomFunction.h"
+ #include "lepton/ExpressionProgram.h"
+ #include "lepton/ExpressionTreeNode.h"
+diff --git a/include/lepton/ParsedExpression.h b/include/lepton/ParsedExpression.h
+index 4e35598..bcf15c1 100644
+--- a/include/lepton/ParsedExpression.h
++++ b/include/lepton/ParsedExpression.h
+@@ -37,9 +37,7 @@
+ 
+ namespace Lepton {
+ 
+-class CompiledExpression;
+ class ExpressionProgram;
+-class CompiledVectorExpression;
+ 
+ /**
+  * This class represents the result of parsing an expression.  It provides methods for working with the
+@@ -97,20 +95,6 @@ public:
+      * Create an ExpressionProgram that represents the same calculation as this expression.
+      */
+     ExpressionProgram createProgram() const;
+-    /**
+-     * Create a CompiledExpression that represents the same calculation as this expression.
+-     */
+-    CompiledExpression createCompiledExpression() const;
+-    /**
+-     * Create a CompiledVectorExpression that allows the expression to be evaluated efficiently
+-     * using the CPU's vector unit.
+-     * 
+-     * @param width    the width of the vectors to evaluate it on.  The allowed values
+-     *                 depend on the CPU.  4 is always allowed, and 8 is allowed on
+-     *                 x86 processors with AVX.  Call CompiledVectorExpression::getAllowedWidths()
+-     *                 to query the allowed widths on the current processor.
+-     */
+-    CompiledVectorExpression createCompiledVectorExpression(int width) const;
+     /**
+      * Create a new ParsedExpression which is identical to this one, except that the names of some
+      * variables have been changed.
+diff --git a/src/ParsedExpression.cpp b/src/ParsedExpression.cpp
+index 89325ec..f12a4eb 100644
+--- a/src/ParsedExpression.cpp
++++ b/src/ParsedExpression.cpp
+@@ -28,8 +28,6 @@
+  * -------------------------------------------------------------------------- */
+ 
+ #include "lepton/ParsedExpression.h"
+-#include "lepton/CompiledExpression.h"
+-#include "lepton/CompiledVectorExpression.h"
+ #include "lepton/ExpressionProgram.h"
+ #include "lepton/Operation.h"
+ #include <limits>
+@@ -376,13 +374,7 @@ ExpressionProgram ParsedExpression::createProgram() const {
+     return ExpressionProgram(*this);
+ }
+ 
+-CompiledExpression ParsedExpression::createCompiledExpression() const {
+-    return CompiledExpression(*this);
+-}
+ 
+-CompiledVectorExpression ParsedExpression::createCompiledVectorExpression(int width) const {
+-    return CompiledVectorExpression(*this, width);
+-}
+ 
+ ParsedExpression ParsedExpression::renameVariables(const map<string, string>& replacements) const {
+     return ParsedExpression(renameNodeVariables(getRootNode(), replacements));
+diff --git a/src/Parser.cpp b/src/Parser.cpp
+index 7383251..0e81aca 100644
+--- a/src/Parser.cpp
++++ b/src/Parser.cpp
+@@ -205,7 +205,9 @@ ExpressionTreeNode Parser::parsePrecedence(const vector<ParseToken>& tokens, int
+     ExpressionTreeNode result;
+     if (token.getType() == ParseToken::Number) {
+         double value;
+-        stringstream(token.getText()) >> value;
++        stringstream number(token.getText());
++        if (!(number >> value) || !number.eof())
++            throw Exception("invalid number: "+token.getText());
+         result = ExpressionTreeNode(new Operation::Constant(value));
+         pos++;
+     }
+@@ -297,38 +299,37 @@ Operation* Parser::getOperatorOperation(const std::string& name) {
+
+ Operation* Parser::getFunctionOperation(const std::string& name, const map<string, CustomFunction*>& customFunctions) {
+
+-    static map<string, Operation::Id> opMap;
+-    if (opMap.size() == 0) {
+-        opMap["sqrt"] = Operation::SQRT;
+-        opMap["exp"] = Operation::EXP;
+-        opMap["log"] = Operation::LOG;
+-        opMap["sin"] = Operation::SIN;
+-        opMap["cos"] = Operation::COS;
+-        opMap["sec"] = Operation::SEC;
+-        opMap["csc"] = Operation::CSC;
+-        opMap["tan"] = Operation::TAN;
+-        opMap["cot"] = Operation::COT;
+-        opMap["asin"] = Operation::ASIN;
+-        opMap["acos"] = Operation::ACOS;
+-        opMap["atan"] = Operation::ATAN;
+-        opMap["atan2"] = Operation::ATAN2;
+-        opMap["sinh"] = Operation::SINH;
+-        opMap["cosh"] = Operation::COSH;
+-        opMap["tanh"] = Operation::TANH;
+-        opMap["erf"] = Operation::ERF;
+-        opMap["erfc"] = Operation::ERFC;
+-        opMap["step"] = Operation::STEP;
+-        opMap["delta"] = Operation::DELTA;
+-        opMap["square"] = Operation::SQUARE;
+-        opMap["cube"] = Operation::CUBE;
+-        opMap["recip"] = Operation::RECIPROCAL;
+-        opMap["min"] = Operation::MIN;
+-        opMap["max"] = Operation::MAX;
+-        opMap["abs"] = Operation::ABS;
+-        opMap["floor"] = Operation::FLOOR;
+-        opMap["ceil"] = Operation::CEIL;
+-        opMap["select"] = Operation::SELECT;
+-    }
++    static const map<string, Operation::Id> opMap = {
++        {"sqrt", Operation::SQRT},
++        {"exp", Operation::EXP},
++        {"log", Operation::LOG},
++        {"sin", Operation::SIN},
++        {"cos", Operation::COS},
++        {"sec", Operation::SEC},
++        {"csc", Operation::CSC},
++        {"tan", Operation::TAN},
++        {"cot", Operation::COT},
++        {"asin", Operation::ASIN},
++        {"acos", Operation::ACOS},
++        {"atan", Operation::ATAN},
++        {"atan2", Operation::ATAN2},
++        {"sinh", Operation::SINH},
++        {"cosh", Operation::COSH},
++        {"tanh", Operation::TANH},
++        {"erf", Operation::ERF},
++        {"erfc", Operation::ERFC},
++        {"step", Operation::STEP},
++        {"delta", Operation::DELTA},
++        {"square", Operation::SQUARE},
++        {"cube", Operation::CUBE},
++        {"recip", Operation::RECIPROCAL},
++        {"min", Operation::MIN},
++        {"max", Operation::MAX},
++        {"abs", Operation::ABS},
++        {"floor", Operation::FLOOR},
++        {"ceil", Operation::CEIL},
++        {"select", Operation::SELECT}
++    };
+     string trimmed = name.substr(0, name.size()-1);
+
+     // First check custom functions.

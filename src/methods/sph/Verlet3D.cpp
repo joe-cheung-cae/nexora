@@ -4,18 +4,19 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <type_traits>
 
 namespace nexora::sph {
 namespace {
 using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
 
-Status validate_length(double h) {
+Status validate_length(real h) {
     if (!std::isfinite(h) || h <= 0)
         return {StatusCode::invalid_argument, "WCSPH smoothing length must be finite and positive"};
     return {};
 }
 
-Status validate_cfl(double cfl) {
+Status validate_cfl(real cfl) {
     if (!(cfl > 0 && cfl <= 1))
         return {StatusCode::invalid_argument, "WCSPH CFL safety factor must be in (0,1]"};
     return {};
@@ -32,62 +33,113 @@ template <class... Views> bool valid_fields(std::size_t n, const Views&... views
     return ((views.extent(0) == n && (!n || views.data() != nullptr)) && ...);
 }
 
-Status validate_gravity(const std::array<double, 3>& gravity) {
-    for (const double component : gravity)
+Status validate_gravity(const std::array<real, 3>& gravity) {
+    for (const real component : gravity)
         if (!std::isfinite(component))
             return {StatusCode::invalid_argument, "WCSPH gravity must be finite"};
     return {};
 }
 
-Status check_step(const CellGrid& grid, double dt, const std::array<double, 3>& gravity,
-                  bool fixed_walls) {
+Status check_step(real dt, const std::array<real, 3>& gravity) {
     if (!std::isfinite(dt) || dt <= 0)
         return {StatusCode::invalid_argument, "Verlet step must be finite and positive"};
-    if (!fixed_walls && grid.fields().ids.extent(0) != grid.owned_slots().extent(0))
-        return {StatusCode::unsupported, "Verlet requires an all-owned particle grid"};
     return validate_gravity(gravity);
 }
 
-bool fits_real(double value) {
-    return Kokkos::abs(value) <= std::numeric_limits<real>::max();
-}
-} // namespace
-
-Status continuity_rate_3d(const Kokkos::Serial& exec, const CellGrid& grid,
-                          const Velocity3D::const_type& velocity, const DensityRate3D& rate) {
-    const auto& sources = grid.fields();
-    const auto owned = grid.owned_slots();
-    if (!valid_fields(sources.ids.extent(0), velocity) || !valid_fields(owned.extent(0), rate) ||
-        overlaps(rate, velocity) || overlaps(rate, sources.mass) || overlaps(rate, sources.position))
-        return {StatusCode::invalid_argument, "continuity fields have invalid extents, storage or output overlap"};
-    const double h = grid.smoothing_length();
-    const double inverse_h5 = 1 / (h * h * h * h * h);
+Status write_kick_drift(const Kokkos::Serial& exec, const CellGrid& accepted,
+                        const Velocity3D::const_type& velocity,
+                        const Acceleration3D::const_type& acceleration, real dt,
+                        const Velocity3D& staged_position, const Velocity3D& half_velocity,
+                        const std::array<real, 3>& gravity) {
+    const auto& position = accepted.fields().position;
+    const auto owned = accepted.owned_slots();
+    const Policy rows(exec, 0, owned.extent(0));
+    // Standalone callers receive validated outputs here.
     std::size_t invalid{};
-    Kokkos::parallel_reduce(
-        "sph.continuity.rate", Policy(exec, 0, owned.extent(0)),
-        [&](std::size_t row, std::size_t& errors) {
-            const auto i = owned(row);
-            double sum = 0;
-            grid.for_each_neighbor(row, [&](LocalIndex j, double d2) {
-                const double gradient =
-                    m4_negative_radial_derivative_over_q_3d(Kokkos::sqrt(d2) / h);
-                if (gradient == 0)
-                    return;
-                double dot = 0;
-                for (int axis = 0; axis < 3; ++axis) {
-                    const double vj = sources.ghost(j) ? 0 : velocity(j, axis);
-                    const double dx = double(sources.position(j, axis)) - sources.position(i, axis);
-                    dot += (double(velocity(i, axis)) - vj) * dx;
+    Kokkos::parallel_reduce("sph.verlet.kick_drift", rows,
+        [&](std::size_t i, std::size_t& errors) {
+            const auto slot = owned(i);
+            for (int axis = 0; axis < 3; ++axis) {
+                const real half = Kokkos::fma(real{.5} * dt, acceleration(i, axis) + gravity[axis],
+                                                    velocity(i, axis));
+                if (!Kokkos::isfinite(half)) {
+                    ++errors;
+                    continue;
                 }
-                sum += (dot * sources.mass(j)) * gradient * inverse_h5;
-            });
-            rate(row) = sum;
-            errors += !Kokkos::isfinite(sum);
+                const real drifted = Kokkos::fma(dt, half, position(slot, axis));
+                half_velocity(slot, axis) = half;
+                if (Kokkos::isfinite(drifted))
+                    staged_position(slot, axis) = drifted;
+                else
+                    ++errors;
+            }
         }, invalid);
     if (invalid)
-        return {StatusCode::numerical_failure, "nonfinite SPH continuity rate"};
+        return {StatusCode::numerical_failure,
+                "Verlet half velocity or drifted position exceeds real range"};
     return {};
 }
+
+real speed_squared(const Velocity3D& velocity, std::size_t row) {
+    const real x = velocity(row, 0), y = velocity(row, 1), z = velocity(row, 2);
+    return x * x + y * y + z * z;
+}
+
+std::size_t mapped_row(const NeighborView3D::Indices& rows, std::size_t row) {
+    return rows.extent(0) ? rows(row) : row;
+}
+
+real slope_increment(real dt, real previous_dt, real rate_change) {
+    // The slope coefficient alone can overflow or underflow before multiplication by a rate.
+    if (!std::isfinite(rate_change))
+        return rate_change;
+    int dt_exponent, previous_exponent, rate_exponent;
+    const real fraction = std::frexp(dt, &dt_exponent);
+    const real previous = std::frexp(previous_dt, &previous_exponent);
+    const real change = std::frexp(rate_change, &rate_exponent);
+    return std::ldexp(fraction * fraction * change / previous,
+                      2 * dt_exponent - previous_exponent + rate_exponent - 1);
+}
+
+struct IntegrateQuantity3D {
+    using TimeScheme = central_difference_step::TimeScheme3D;
+
+    explicit IntegrateQuantity3D(central_difference_step::TimeWeights3D time)
+        : scheme(time.scheme), dt(time.dt), previous_dt(time.previous_dt),
+          centered_duration(scheme == TimeScheme::centered ? time.dt + time.dt : real{0}),
+          slope_weight(scheme == TimeScheme::adams_bashforth
+                           ? dt * (real{.5} * (dt / time.previous_dt)) : real{0}) {}
+
+    template <class PreviousValue, class PreviousRate>
+    real operator()(real value, real rate, const PreviousValue& previous_value,
+                    const PreviousRate& previous_rate, real constant_rate = 0) const {
+        const real total_rate = rate + constant_rate;
+        if (scheme == TimeScheme::centered) {
+            if (Kokkos::isfinite(centered_duration))
+                return Kokkos::fma(centered_duration, total_rate, previous_value());
+            return Kokkos::fma(dt, total_rate, Kokkos::fma(dt, total_rate, previous_value()));
+        }
+        const real euler = Kokkos::fma(dt, total_rate, value);
+        if (scheme == TimeScheme::adams_bashforth) {
+            const real rate_change = rate - previous_rate();
+            // A constant derivative needs no extrapolation, even after extreme step growth.
+            if (rate_change != 0) {
+                if (Kokkos::isfinite(slope_weight) && slope_weight >= std::numeric_limits<real>::min())
+                    return Kokkos::fma(slope_weight, rate_change, euler);
+                return euler + slope_increment(dt, previous_dt, rate_change);
+            }
+        }
+        return euler;
+    }
+
+    TimeScheme scheme;
+    real dt;
+    real previous_dt;
+    real centered_duration;
+    real slope_weight;
+};
+
+} // namespace
 
 Status WcsphVerletParameters::validate() const {
     if (auto status = eos.validate(); !status.ok())
@@ -101,10 +153,10 @@ Status WcsphVerletParameters::validate() const {
 
 Status kick_drift_3d(const Kokkos::Serial& exec, const CellGrid& accepted,
                      const Velocity3D::const_type& velocity,
-                     const Acceleration3D::const_type& acceleration, double dt,
+                     const Acceleration3D::const_type& acceleration, real dt,
                      const Velocity3D& staged_position, const Velocity3D& half_velocity,
-                     const std::array<double, 3>& gravity, bool fixed_walls) {
-    if (auto s = check_step(accepted, dt, gravity, fixed_walls); !s.ok())
+                     const std::array<real, 3>& gravity) {
+    if (auto s = check_step(dt, gravity); !s.ok())
         return s;
     const auto& position = accepted.fields().position;
     const auto n = position.extent(0);
@@ -117,99 +169,115 @@ Status kick_drift_3d(const Kokkos::Serial& exec, const CellGrid& accepted,
         overlaps(half_velocity, acceleration))
         return {StatusCode::invalid_argument,
                 "Verlet drift fields have invalid extents, storage or output overlap"};
-    if (owned.extent(0) != n) {
-        const auto flags = accepted.fields().ghost;
-        Kokkos::parallel_for("sph.verlet.fixed_wall_positions", Policy(exec, 0, n),
-                             [&](std::size_t slot) {
-                                 if (flags(slot))
-                                     for (int axis = 0; axis < 3; ++axis) {
-                                         staged_position(slot, axis) = position(slot, axis);
-                                         half_velocity(slot, axis) = 0;
-                                     }
-                             });
-    }
-    std::size_t invalid{};
-    Kokkos::parallel_reduce(
-        "sph.verlet.kick_drift", Policy(exec, 0, owned.extent(0)),
-        [&](std::size_t i, std::size_t& errors) {
-            const auto slot = owned(i);
+    return write_kick_drift(exec, accepted, velocity, acceleration, dt, staged_position,
+                                    half_velocity, gravity);
+}
+
+void central_difference_step::drift_positions(const Kokkos::Serial& exec, const CellGrid& accepted,
+    const Velocity3D::const_type& velocity, const Acceleration3D::const_type& pressure_acceleration,
+    real dt, const Velocity3D& staged_position, const std::array<real, 3>& gravity) {
+    const auto& position = accepted.fields().position;
+    const auto owned = accepted.owned_slots();
+    Kokkos::parallel_for("sph.central_difference.drift_positions", Policy(exec, 0, owned.extent(0)),
+        [&](std::size_t row) {
+            const auto slot = owned(row);
             for (int axis = 0; axis < 3; ++axis) {
-                const double kicked =
-                    Kokkos::fma(.5 * dt, acceleration(i, axis) + gravity[axis],
-                                double(velocity(i, axis)));
-                if (!fits_real(kicked)) {
-                    ++errors;
-                    continue;
-                }
-                const real half = static_cast<real>(kicked);
-                const double drifted = Kokkos::fma(dt, double(half), double(position(slot, axis)));
-                half_velocity(slot, axis) = half;
-                staged_position(slot, axis) = narrow_step_value(drifted);
+                const real acceleration = pressure_acceleration(row, axis) + gravity[axis];
+                const real midpoint_velocity = Kokkos::fma(real{.5} * dt, acceleration, velocity(row, axis));
+                staged_position(slot, axis) = Kokkos::fma(dt, midpoint_velocity, position(slot, axis));
             }
-        },
-        invalid);
+        });
+}
+
+Result<real> central_difference_step::advance_velocity(const Kokkos::Serial& exec,
+    const NeighborView3D::Indices& next_to_current, const NeighborView3D::Indices& current_to_previous,
+    const Velocity3D::const_type& velocity, const Acceleration3D::const_type& pressure_acceleration,
+    const Velocity3D::const_type& previous_velocity,
+    const Acceleration3D::const_type& previous_pressure_acceleration,
+    TimeWeights3D time, const Velocity3D& next_velocity, const std::array<real, 3>& gravity) {
+    if (!next_velocity.extent(0))
+        return real{0};
+    const IntegrateQuantity3D integrate(time);
+    real largest_square{};
+    std::size_t invalid{};
+    Kokkos::parallel_reduce("sph.central_difference.advance_velocity", Policy(exec, 0, next_velocity.extent(0)),
+        [&](std::size_t next, real& maximum, std::size_t& errors) {
+            const auto current = mapped_row(next_to_current, next);
+            const auto previous = mapped_row(current_to_previous, current);
+            for (int axis = 0; axis < 3; ++axis) {
+                next_velocity(next, axis) = integrate(velocity(current, axis), pressure_acceleration(current, axis),
+                    [&] { return previous_velocity(previous, axis); },
+                    [&] { return previous_pressure_acceleration(previous, axis); }, gravity[axis]);
+            }
+            const real square = speed_squared(next_velocity, next);
+            if (Kokkos::isfinite(square))
+                maximum = std::max(maximum, square);
+            else
+                ++errors;
+        }, Kokkos::Max<real>(largest_square), Kokkos::Sum<std::size_t>(invalid));
     if (invalid)
-        return {StatusCode::numerical_failure, "Verlet half velocity exceeds real range"};
+        return Status{StatusCode::numerical_failure, "WCSPH final squared speed must be finite"};
+    return largest_square;
+}
+
+Status central_difference_step::advance_density(const Kokkos::Serial& exec,
+    const NeighborView3D::Indices& next_to_current, const NeighborView3D::Indices& current_to_previous,
+    const Values::const_type& density, const Values::const_type& density_rate,
+    const Values::const_type& previous_density, const Values::const_type& previous_density_rate,
+    TimeWeights3D time, const Values& next_density) {
+    const IntegrateQuantity3D integrate(time);
+    std::size_t invalid{};
+    Kokkos::parallel_reduce("sph.central_difference.advance_density", Policy(exec, 0, next_density.extent(0)),
+        [&](std::size_t next, std::size_t& errors) {
+            const auto current = mapped_row(next_to_current, next);
+            const auto previous = mapped_row(current_to_previous, current);
+            const real value = integrate(density(current), density_rate(current),
+                [&] { return previous_density(previous); }, [&] { return previous_density_rate(previous); });
+            errors += !store_positive_density(value, next_density(next));
+        }, invalid);
+    if (invalid)
+        return {StatusCode::numerical_failure, "advanced owned WCSPH density is outside positive real range"};
     return {};
 }
 
-Status finish_kick_3d(const Kokkos::Serial& exec, const CellGrid& refreshed,
-                      const Velocity3D::const_type& half_velocity,
-                      const Acceleration3D::const_type& refreshed_acceleration, double dt,
-                      const Velocity3D& velocity, const std::array<double, 3>& gravity,
-                      bool fixed_walls) {
-    if (auto s = check_step(refreshed, dt, gravity, fixed_walls); !s.ok())
-        return s;
-    const auto& old_slot = refreshed.sorted_to_input();
-    const auto owned = refreshed.owned_slots();
-    const auto n = owned.extent(0);
-    if (!valid_fields(old_slot.extent(0), half_velocity) ||
-        !valid_fields(n, refreshed_acceleration, velocity) || overlaps(velocity, half_velocity) ||
-        overlaps(velocity, refreshed_acceleration) ||
-        overlaps(velocity, refreshed.fields().position))
-        return {StatusCode::invalid_argument,
-                "Verlet final kick fields have invalid extents, storage or output overlap"};
-    Kokkos::parallel_for("sph.verlet.finish_kick", Policy(exec, 0, n), [&](std::size_t i) {
-        for (int axis = 0; axis < 3; ++axis)
-            velocity(i, axis) = narrow_step_value(Kokkos::fma(
-                .5 * dt, refreshed_acceleration(i, axis) + gravity[axis],
-                double(half_velocity(old_slot(owned(i)), axis))));
-    });
-    return {};
+Result<real> central_difference_step::capture_velocity(const Kokkos::Serial& exec,
+    const NeighborView3D::Indices& rows, const Velocity3D::const_type& input, const Velocity3D& output) {
+    if (!rows.extent(0))
+        return real{0};
+    real largest_square{};
+    std::size_t invalid{};
+    Kokkos::parallel_reduce("sph.central_difference.initial_velocity", Policy(exec, 0, rows.extent(0)),
+        [&](std::size_t row, real& maximum, std::size_t& errors) {
+            const auto slot = rows(row);
+            for (int axis = 0; axis < 3; ++axis)
+                output(row, axis) = input(slot, axis);
+            const real square = speed_squared(output, row);
+            if (Kokkos::isfinite(square))
+                maximum = std::max(maximum, square);
+            else
+                ++errors;
+        }, Kokkos::Max<real>(largest_square), Kokkos::Sum<std::size_t>(invalid));
+    if (invalid)
+        return Status{StatusCode::invalid_argument, "WCSPH initial squared speed must be finite"};
+    return largest_square;
 }
 
-Result<double> cfl_step_3d(const Kokkos::Serial& exec, const Velocity3D::const_type& velocity,
-                           double sound_speed, double cfl_coefficient, double smoothing_length) {
-    if (auto s = validate_length(smoothing_length); !s.ok())
-        return s;
-    if (auto s = validate_cfl(cfl_coefficient); !s.ok())
-        return s;
-    if (!std::isfinite(sound_speed) || sound_speed <= 0)
-        return Status{StatusCode::invalid_argument,
-                      "WCSPH acoustic speed must be finite and positive"};
-    const auto n = velocity.extent(0);
-    if (n && !velocity.data())
-        return Status{StatusCode::invalid_argument, "WCSPH accepted velocity has no storage"};
-    double largest_square = 0;
-    if (n) {
-        Kokkos::parallel_reduce(
-            "sph.verlet.maximum_speed", Policy(exec, 0, n),
-            [&](std::size_t i, double& maximum) {
-                const double x = velocity(i, 0);
-                const double y = velocity(i, 1);
-                const double z = velocity(i, 2);
-                const double square = x * x + y * y + z * z;
-                // A NaN row must also yield no usable acoustic step.
-                maximum = std::max(maximum, Kokkos::isnan(square)
-                                                ? std::numeric_limits<double>::infinity()
-                                                : square);
-            },
-            Kokkos::Max<double>(largest_square));
-    }
-    const double vmax = Kokkos::sqrt(largest_square);
-    const double step = cfl_coefficient * smoothing_length / (sound_speed + vmax);
+Result<double> central_difference_step::acoustic_step(real largest_square, real sound_speed,
+                                                       real cfl_coefficient, real smoothing_length) {
+    const real vmax = Kokkos::sqrt(largest_square);
+    double step = double(cfl_coefficient) * smoothing_length / (double(sound_speed) + vmax);
+    constexpr auto invalid_step = "invalid WCSPH CFL step";
     if (!std::isfinite(step) || step <= 0)
-        return Status{StatusCode::numerical_failure, "invalid WCSPH CFL step"};
+        return Status{StatusCode::numerical_failure, invalid_step};
+    if constexpr (std::is_same_v<real, float>) {
+        if (step < std::numeric_limits<real>::denorm_min())
+            return Status{StatusCode::numerical_failure, invalid_step};
+        step = std::min(step, static_cast<double>(std::numeric_limits<real>::max()));
+        const auto rounded = static_cast<real>(step);
+        // An admitted duration must remain within the CFL limit after narrowing.
+        if (rounded > step)
+            step = std::nextafter(rounded, real{0});
+    }
     return step;
 }
 } // namespace nexora::sph

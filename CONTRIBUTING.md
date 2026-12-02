@@ -10,7 +10,7 @@ The [architecture overview](docs/architecture/overview.md) is the authoritative 
 
 Test builds require a locally provisioned **GoogleTest 1.17.0**. The Serial validator supplies it alongside Kokkos from checksum-verified archives. For a native single-config build, the same checkout search convention described below applies to `.cache/dependencies/googletest-1.17.0/install-<lowercase-build-type>`. To use your own installation, pass its `lib/cmake/GTest` directory as `GTest_DIR`. Use `-DBUILD_TESTING=OFF` to build the libraries and CLI with Kokkos alone. [Offline provisioning commands](docs/architecture/serial-ci-validation.md#重跑) · [GoogleTest development plan](docs/architecture/googletest-development-plan.md)
 
-For a native single-config build, CMake also searches a provisioned `.cache/dependencies/kokkos-5.2.2/install-<lowercase-build-type>` prefix in the checkout. Non-MSVC builds also search `install-release`. The normal CMake package paths take precedence. To select another verified installation, set `Kokkos_DIR` to its `lib/cmake/Kokkos` directory. CMake caches the resolved package. When switching between Debug and Release on MSVC, use separate build directories or `--fresh` so CMake searches for the matching installation. Use `--fresh` when reusing a build directory created by the old bootstrap, so the removed GPU option is not retained in its cache.
+For a native single-config build, CMake also searches a provisioned `.cache/dependencies/kokkos-5.2.2/install-<lowercase-build-type>` prefix in the checkout. Non-MSVC builds and MSVC `RelWithDebInfo` builds also search `install-release`. The normal CMake package paths take precedence. To select another verified installation, set `Kokkos_DIR` to its `lib/cmake/Kokkos` directory. CMake caches the resolved package. On MSVC, use separate build directories or `--fresh` when switching configurations. Use Debug dependencies with the default Debug runtime and Release dependencies with the default `RelWithDebInfo` runtime. Use `--fresh` when reusing a build directory created by the old bootstrap, so the removed GPU option is not retained in its cache.
 
 ```sh
 cmake --fresh --preset cpu-debug -DKokkos_DIR="<kokkos-debug-prefix>/lib/cmake/Kokkos" \
@@ -18,20 +18,67 @@ cmake --fresh --preset cpu-debug -DKokkos_DIR="<kokkos-debug-prefix>/lib/cmake/K
 cmake --build --preset cpu-debug
 ctest --preset cpu-debug
 cmake --fresh --preset cpu-release -DKokkos_DIR="<kokkos-release-prefix>/lib/cmake/Kokkos" \
-  -DGTest_DIR="<gtest-release-prefix>/lib/cmake/GTest" -DNEXORA_ENABLE_DOUBLE_PRECISION=ON
+  -DGTest_DIR="<gtest-release-prefix>/lib/cmake/GTest"
 cmake --build --preset cpu-release
 ctest --preset cpu-release
+cmake --fresh --preset cpu-relwithdebinfo -DKokkos_DIR="<kokkos-release-prefix>/lib/cmake/Kokkos" \
+  -DGTest_DIR="<gtest-release-prefix>/lib/cmake/GTest"
+cmake --build --preset cpu-relwithdebinfo
+ctest --preset cpu-relwithdebinfo
 ```
 
 CTest discovers each GoogleTest case under `<target>.<suite>.<case>`. Run `ctest --preset cpu-debug -N -L gtest` to list the C++ cases or `ctest --preset cpu-debug -R '^nexora_reference_tests\.Reference\.EulerConvergence$'` to execute one. Running the full preset also exercises the CLI and relocated installation.
 
+Host solver boundaries use native C++ `try/catch`. Their private `NEXORA_SOLVER_DIAGNOSTICS` setting enables detailed diagnostics in Debug and RelWithDebInfo and disables them in other configurations. The installed package does not expose this setting.
+
 The default `nexora::real` type is `float`; configure with `-DNEXORA_ENABLE_DOUBLE_PRECISION=ON` for `double`. Use a separate clean build and install prefix for each precision and rebuild downstream consumers. The installed generated configuration fixes the type and rejects conflicting consumer requests or conflicting compiler-macro overrides. Existing reference numerical fields, parameters, operators and transport use `real`; time contracts remain `double`. Field metadata defaults to `real_scalar_type` and must match actual storage. Both precisions require numerical validation, including the independent Decimal oracle described in [real numerical validation](docs/architecture/real-numerics-validation.md).
 
-The same CTest suite includes `nexora_reference_tests`: real Kokkos accepted/trial arrays, commit/restore/failure/retry/replay, retained const snapshots, requested-duration rounding and the existing Euler convergence criteria. The `nexora_reference_transport_tests` run local receive in the actual reference window and cover rollback, retry, and retained accepted read leases. The Reference method and participant are internal build targets. The installed CLI can check, plan, and execute [Reference cases](docs/architecture/reference-case.md). The `nexora_field_binding_tests` exercise native View binding, alias arbitration, and lease lifetime. The `nexora_transport_tests` exercise external ownership, explicit local packing, and per-consumer completion. The `nexora_transport_receive_tests` exercise stable-ID unpack into trial and ghost regions and verify that validation failures leave the target unchanged before retry. Installed-package tests cover schema-only consumption, typed data headers, transitive Kokkos computation, and both time include paths. Keep every participant and retained snapshot inside the application's Kokkos runtime lifetime.
+The same CTest suite checks Reference Euler convergence, requested-duration rounding, atomic step publication, retained const snapshots, numerical failure, and resource cleanup. The Reference method and participant are internal build targets. The installed CLI can check, plan, and execute [Reference cases](docs/architecture/reference-case.md). The `nexora_field_binding_tests` exercise native View binding, alias arbitration, and lease lifetime. The `nexora_transport_tests` exercise external ownership, explicit local packing, and per-consumer completion. The `nexora_transport_receive_tests` exercise stable-ID unpack and verify that validation failures preserve the destination. Installed-package tests cover the Simulation lifecycle, schema-only consumption, typed data headers, transitive Kokkos computation, and both time include paths. Keep every participant and retained snapshot inside the application's Kokkos runtime lifetime.
 
 The package is required offline; configuration does not download it. `nexora::data` propagates Kokkos; the new installed consumer uses only that exported Nexora target. Legacy exec exports and their bootstrap consumer have been removed. Use a clean install prefix when verifying the package: installing over an existing prefix does not remove obsolete headers or libraries. `NEXORA_GPU_BACKEND` is rejected for every value; the old native CUDA source is dormant. OpenMP and GPU profiles are future work. The `mpi-debug` preset retains an optional MPI C API smoke probe.
 
-The [Serial validation runner](docs/architecture/serial-ci-validation.md) provisions the checksum-verified archives in a separate step, then uses the local Kokkos and GoogleTest packages for the dependency check, CTest, Decimal oracle and relocated package consumer. For routine validation use float Debug and double Release. For precision, packaging or merge acceptance run both precisions with each build type. Use matching Debug and Release Kokkos packages for MSVC. The CI matrix requests all four combinations on Linux GCC, Linux Clang and Windows MSVC, with the separate MPI smoke on Linux. See the runner record for the profiles actually executed.
+The [Serial validation runner](docs/architecture/serial-ci-validation.md) provisions the checksum-verified archives in a separate step, then uses the local Kokkos and GoogleTest packages for the dependency check, CTest, Decimal oracle and relocated package consumer. Routine validation uses float Debug and Release. The 24³ hydrostatic tank acceptance is paused. Re-enable it in float Release when the high-precision SPH algorithm is introduced. Use `--precisions float double` to additionally validate double, including for precision, packaging or merge acceptance. The double trajectory executable can be run manually for comparisons. Use matching Debug and Release Kokkos packages for MSVC. CI runs both precisions on Linux GCC, Linux Clang and Windows MSVC, with a separate float MPI smoke on Linux. See the runner record for the profiles actually executed.
+
+## API documentation
+
+Document installed interfaces in their headers, including protected extension
+points for `ParticipantIF` implementations. Use Doxygen comments (`///` or
+`/** ... */`) for caller-facing contracts. Describe relevant preconditions,
+ownership, lifetime, failure behavior and publication rules. Match `@param`
+names to the declaration and use `@ref` for API links. The reference includes
+undocumented public declarations, so check both the API index and the rendered
+text on each page you change. When editing implementation members, document
+their ownership and lifecycle in Doxygen comments and review the rendered
+private member sections in the maintainer reference.
+
+The [README](README.md#documentation) shows how to enable documentation.
+From that build directory, build `nexora_docs` for the installed API reference
+at `docs/html/index.html` or `nexora_internal_docs` for the maintainer reference
+at `docs-internal/html/index.html`. Both pages open offline. The maintainer
+target uses a local Graphviz `dot` for both views on a class page. The
+overview shows the connected types. The UML detail adds fields and methods.
+Read the member declarations and comments for ownership and lifetime details.
+
+To repeat the positive documentation checks with local Doxygen and Graphviz
+and the verified Release Kokkos package, run from the checkout root.
+
+```sh
+docs_checks_root=$(mktemp -d)
+python3 tools/validate_docs.py --kokkos-prefix "<kokkos-release-prefix>" \
+  --work-dir "$docs_checks_root/builds" --logs "$docs_checks_root/logs"
+```
+
+The validator uses clean float and double builds with `BUILD_TESTING=OFF`.
+It checks that an ordinary build leaves the API home page absent and that the
+explicit `nexora_docs` target creates it. It checks navigation, public and
+protected declarations, rendered contracts and the configured `nexora::real`
+alias. It also checks that Doxygen fails with the expected diagnostics for a
+wrong `@param` name and an unresolved explicit `@ref`. For the internal
+reference it checks the same type links and relationships in the overview
+and detailed SVGs, the field declarations in UML nodes, and the private
+member table. Open the
+float build's `docs-internal/html/index.html` to review class pages and their
+clickable diagrams offline.
 
 ## Change expectations after design approval
 

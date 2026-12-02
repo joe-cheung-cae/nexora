@@ -1,23 +1,30 @@
 #pragma once
-
-#include <memory>
-#include <methods/sph/neighbors/CellGrid.hpp>
+#include <methods/sph/ParticleFields3D.hpp>
 #include <participants/ResourceBudget.hpp>
+
+#include <array>
+#include <functional>
 
 namespace nexora::sph {
 
+// Particle inputs retain the ordering supplied to this stage's grid. Rows map the
+// four owned numerical fields into this input ordering, even after cache eviction.
 struct Geometry3D {
-    // Copies of a ticket follow exactly the Views that share that allocation group.
-    detail::ResourceBudget::Ticket values, cells, permutations;
-    CellGrid grid;
+    using Indices = Kokkos::View<const LocalIndex*, Kokkos::HostSpace>;
+    using Ticket = detail::ResourceBudget::Ticket;
+    std::array<Ticket, 3> particle_storage; // position, mass, ID/ghost
+    Ticket row_storage;
+    ParticleFields3D input;
+    Indices owned_row_to_input;
     TopologyVersion topology{1};
     GeometryVersion geometry{1};
     LayoutVersion layout{1};
+
+    const ParticleFields3D& fields() const { return input; }
 };
 
-Result<std::shared_ptr<const Geometry3D>>
-prepare_geometry_3d(const Kokkos::Serial&, const ParticleFields3D&, std::size_t max_cells,
-                    const detail::ResourceBudget&, double smoothing_length,
-                    const Geometry3D* previous = nullptr);
+Status establish_owned_rows(const Kokkos::Serial&, Geometry3D&, const Geometry3D::Indices& owned_slots,
+                            const Geometry3D::Indices& sorted_to_input,
+                            const std::function<Result<Geometry3D::Ticket>(std::size_t)>& reserve);
 
 } // namespace nexora::sph

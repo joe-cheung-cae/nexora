@@ -1,59 +1,65 @@
 #pragma once
 
 #include "Pressure3D.hpp"
+#include "neighbors/CellGrid.hpp"
 
 #include <array>
-#include <limits>
-#include <type_traits>
 
 namespace nexora::sph {
 
 using Velocity3D = Acceleration3D;
 
-using DensityRate3D = Kokkos::View<double*, Kokkos::HostSpace>;
-
-// Keep overflow visible to the next operator even when a value just above FLT_MAX
-// would round back to a finite float.
-KOKKOS_INLINE_FUNCTION real narrow_step_value(double value) {
-    if constexpr (std::is_same_v<real, float>) {
-        if (Kokkos::abs(value) > std::numeric_limits<float>::max())
-            value = Kokkos::copysign(std::numeric_limits<double>::infinity(), value);
-    }
-    return static_cast<real>(value);
-}
-
-// Velocity follows sorted source slots. Ghost slots represent stationary fixed walls.
-// Output rates follow owned rows.
-Status continuity_rate_3d(const Kokkos::Serial&, const CellGrid&,
-                          const Velocity3D::const_type& velocity, const DensityRate3D& rate);
-
 struct WcsphVerletParameters {
     WcsphParameters eos;
-    double cfl{};
-    std::array<double, 3> gravity{};
-    double smoothing_length{1};
+    real cfl{};
+    std::array<real, 3> gravity{};
+    real smoothing_length{1};
     Status validate() const;
 };
 
 // Velocity and acceleration follow owned fluid rows. Staged outputs follow accepted sorted
-// source slots. Explicit fixed walls retain their positions. Drift uses real-rounded half velocity.
+// source slots. Only owned slots are written. Drift uses real-rounded half velocity.
 Status kick_drift_3d(const Kokkos::Serial&, const CellGrid& accepted,
                      const Velocity3D::const_type& velocity,
-                     const Acceleration3D::const_type& acceleration, double dt,
+                     const Acceleration3D::const_type& acceleration, real dt,
                      const Velocity3D& staged_position, const Velocity3D& half_velocity,
-                     const std::array<double, 3>& gravity = {}, bool fixed_walls = false);
+                     const std::array<real, 3>& gravity = {});
 
-// The refreshed grid was built from staged_position. Its sorted_to_input permutation maps
-// each final velocity slot to its corresponding staged half velocity.
-Status finish_kick_3d(const Kokkos::Serial&, const CellGrid& refreshed,
-                      const Velocity3D::const_type& half_velocity,
-                      const Acceleration3D::const_type& refreshed_acceleration, double dt,
-                      const Velocity3D& velocity, const std::array<double, 3>& gravity = {},
-                      bool fixed_walls = false);
+namespace central_difference_step {
+enum class TimeScheme3D { startup, centered, adams_bashforth };
+struct TimeWeights3D {
+    TimeScheme3D scheme;
+    real dt;
+    real previous_dt;
+};
 
-// Maximum acoustic step for constant h. A nonfinite owned velocity yields no usable step.
-// Empty and stationary fields give C*h/c0. C is an explicit safety factor in (0,1].
-Result<double> cfl_step_3d(const Kokkos::Serial&, const Velocity3D::const_type& velocity,
-                           double sound_speed, double cfl_coefficient, double smoothing_length = 1);
+// The participant admits dt and supplies disjoint storage. Position output follows
+// the accepted sorted slots. Grid admission validates the quadratic drift.
+void drift_positions(const Kokkos::Serial&, const CellGrid&, const Velocity3D::const_type& velocity,
+                     const Acceleration3D::const_type& pressure_acceleration, real dt,
+                     const Velocity3D& position, const std::array<real, 3>& gravity);
+
+// Each field follows its own time layer's owned rows. An empty row map is the
+// identity. Startup does not read previous fields.
+Result<real> advance_velocity(const Kokkos::Serial&,
+    const NeighborView3D::Indices& next_to_current, const NeighborView3D::Indices& current_to_previous,
+    const Velocity3D::const_type& velocity, const Acceleration3D::const_type& pressure_acceleration,
+    const Velocity3D::const_type& previous_velocity,
+    const Acceleration3D::const_type& previous_pressure_acceleration,
+    TimeWeights3D, const Velocity3D& next_velocity, const std::array<real, 3>& gravity);
+
+Status advance_density(const Kokkos::Serial&,
+    const NeighborView3D::Indices& next_to_current, const NeighborView3D::Indices& current_to_previous,
+    const Values::const_type& density, const Values::const_type& density_rate,
+    const Values::const_type& previous_density, const Values::const_type& previous_density_rate,
+    TimeWeights3D, const Values& next_density);
+
+// Both writers reduce the maximum squared speed of the stored real velocities.
+Result<real> capture_velocity(const Kokkos::Serial&, const NeighborView3D::Indices& row_to_input,
+                                const Velocity3D::const_type& input, const Velocity3D& output);
+// Empty and stationary fields give C*h/c0.
+Result<double> acoustic_step(real maximum_speed_squared, real sound_speed,
+                             real cfl_coefficient, real smoothing_length);
+} // namespace central_difference_step
 
 } // namespace nexora::sph
