@@ -8,6 +8,20 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang-format 18.1.8
+        env:
+          PIPX_BIN_DIR: ${{ runner.temp }}/nexora-lint-bin
+        run: |
+          pipx install clang-format==18.1.8
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
+      - name: Check C++ formatting
+        run: bash tools/clang_format.sh
+
   serial:
     name: ${{ matrix.toolchain.name }} / ${{ matrix.config }}
     strategy:
