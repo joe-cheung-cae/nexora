@@ -10,23 +10,29 @@
 
 namespace nexora::sph {
 
+/// A by-value sample of one owned fluid particle from the latest accepted state.
 struct CommittedRow3D {
     std::uint64_t id;
     real mass;
     std::array<real, 3> position;
     real density;
+    /// Gauge pressure in Pa.
     real pressure;
+    /// Acceleration from pressure forces in m/s^2. Gravity is applied separately in integration.
     std::array<real, 3> pressure_acceleration;
     std::array<real, 3> velocity;
 
     friend bool operator==(const CommittedRow3D&, const CommittedRow3D&) = default;
 };
 
+/// A by-value sample of one wall particle from the latest accepted state.
 struct WallValue3D {
     std::uint64_t id;
     real mass;
     std::array<real, 3> position;
+    /// Stamp of the accepted state that supplies the wall position.
     FieldStamp stamp;
+    /// Unwrapped trajectory phase at that state, or zero for a fixed wall.
     double phase;
 
     friend bool operator==(const WallValue3D&, const WallValue3D&) = default;
@@ -65,8 +71,25 @@ class WcsphParticipant3D final : public ParticipantIF {
     Status initialize(double initial_time) override;
     Status finalize() override;
 
+    /// @brief Visit each owned fluid particle in the latest accepted state.
+    ///
+    /// Rows follow the current owned layout. Use particle IDs to match rows across steps.
+    /// The visit blocks stepping, committed readback, workspace release and finalization.
+    /// @param visit Synchronous callback that receives each row by value.
+    /// @return Success, `invalid_state` if the participant lacks an accepted state or is
+    /// active, or `execution_failure` if the callback throws and stops traversal.
     Status visit_committed_rows(const std::function<void(CommittedRow3D)>& visit) const;
+
+    /// @brief Read a wall particle from the accepted geometry and stored trajectory state.
+    /// @param id Stable ID of the wall particle.
+    /// @return A wall value, `invalid_argument` for an unknown wall ID, or `invalid_state`
+    /// if the participant lacks an accepted state or is active.
     Result<WallValue3D> read_committed_wall(std::uint64_t id) const;
+
+    /// @brief Release reusable position storage and the cached grid, preserving accepted state.
+    ///
+    /// The next step can rebuild the grid from the accepted geometry.
+    /// @return Success, or `invalid_state` if the participant lacks an accepted state or is active.
     Status release_workspace();
     detail::ResourceBudget::Usage resource_usage() const {
         return budget_.usage();

@@ -87,12 +87,13 @@ set(nexora_docs_cli_binary_dir "${PROJECT_BINARY_DIR}/apps/nexora")
 list(APPEND DOXYGEN_INCLUDE_PATH "${PROJECT_SOURCE_DIR}/src" "${nexora_docs_cli_binary_dir}")
 list(APPEND DOXYGEN_STRIP_FROM_PATH "${PROJECT_SOURCE_DIR}" "${PROJECT_BINARY_DIR}")
 list(APPEND DOXYGEN_STRIP_FROM_INC_PATH "${PROJECT_SOURCE_DIR}/src"
-     "${PROJECT_SOURCE_DIR}/apps/nexora" "${nexora_docs_cli_binary_dir}")
+     "${PROJECT_SOURCE_DIR}/apps/nexora" "${nexora_docs_cli_binary_dir}" "${PROJECT_SOURCE_DIR}/apps")
 doxygen_add_docs(nexora_internal_docs
     "${PROJECT_SOURCE_DIR}/docs/api/internal.md"
     "${PROJECT_SOURCE_DIR}/include/nexora"
     "${PROJECT_SOURCE_DIR}/src"
     "${PROJECT_SOURCE_DIR}/apps/nexora"
+    "${PROJECT_SOURCE_DIR}/apps/prescribed_motion"
     "${NEXORA_GENERATED_INCLUDE_DIR}/nexora/core/Config.hpp"
     "${NEXORA_GENERATED_INCLUDE_DIR}/nexora/core/Version.hpp"
     "${nexora_docs_cli_binary_dir}/BuildInfo.hpp"

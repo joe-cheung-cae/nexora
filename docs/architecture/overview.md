@@ -50,7 +50,7 @@ P1-07 的 Serial 验证夹具用 Simulation 运行固定 CSR 的一维 M₄ 密�
 
 应用层私有 `app::PrescribedMotion` 提供表达式运动装配，所有模式均经同一 `motion` 回调供数。`pose` 模式直接计算平移和固定轴转角及一、二阶导数；`velocity` 模式由调用方保存初始位姿，以步初速率欧拉推进并提供端点速率与加速度。表达式通过锁定的 Lepton 主机标量解释器解析和符号求导，变量 `t` 为未取模的物理时间。该 C++ 装配尚无 CLI 或场景文件入口，不安装导出。[运动装配与验证](../../validation/sph/velocity-driven-wall-serial.md)
 
-声学 CFL 与各壁组采样限制中最小的值决定下一步上限。有限轨迹的右端点可以提交，随后可用步长为零。格网可从已接受几何重建。[WCSPH 生命周期](sph-3d-refactor-plan.md) · [积分公式与 Serial 验收](../../validation/sph/central-difference-serial.md)
+声学 CFL 与各壁组采样限制中最小的值决定下一步上限。有限轨迹的右端点可以提交，随后可用步长为零。格网可从已接受几何重建。[现行 WCSPH 契约](sph-3d-refactor-plan.md#现行单求解器契约) · [积分公式与 Serial 验收](../../validation/sph/central-difference-serial.md)
 
 CLI 的 `validate`、`plan` 和 `run` 共用版本化 Reference case 预检。`run` 装配现有 `Simulation` 与内部 Reference participant，并发布可核对的 accepted 数值摘要。 [case 格式与验证](reference-case.md)
 

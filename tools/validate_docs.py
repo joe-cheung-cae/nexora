@@ -251,7 +251,8 @@ def check_docs(build, precision):
                 f"{build}: missing generated header in the API index: {header}")
     for name in compounds:
         require(not name.startswith(("nexora::sph::", "nexora::reference::"))
-                and name not in {"nexora::sph", "nexora::reference"},
+                and name not in {"nexora::sph", "nexora::reference", "nexora::app::PrescribedMotion",
+                                 "nexora::app::MotionConfig", "PrescribedMotion.hpp"},
                 f"{build}: internal implementation in the public API index: {name}")
     for name in index.findall(".//name"):
         require(not re.search(r"(?:^|::)detail(?:::|$)|\bFieldIssuer\b", name.text or ""),
@@ -410,6 +411,27 @@ def check_internal_docs(build):
 
     wcsph_page = pages[wcsph]
     require(wcsph_page.path.name in home.links, f"{home.path}: missing link to {wcsph}")
+    for name, phrases in {
+        "visit_committed_rows": ("by value", "visit blocks stepping", "execution_failure"),
+        "read_committed_wall": ("Stable ID", "invalid_argument", "invalid_state"),
+        "release_workspace": ("preserving accepted state", "rebuild the grid"),
+    }.items():
+        method = next((item for item in definitions[wcsph].findall("sectiondef/memberdef")
+                       if item.findtext("name") == name and item.get("kind") == "function"), None)
+        require(method is not None, f"{build}: missing {wcsph}::{name}")
+        anchor = method.get("id").rsplit("_1", 1)[1]
+        require(anchor in wcsph_page.anchors and f"{wcsph_page.path.name}#{anchor}" in home.links,
+                f"{home.path}: missing link to {wcsph}::{name}")
+        description(method, phrases, f"{wcsph}::{name}")
+        require_phrases(wcsph_page.text, phrases, wcsph_page.path)
+
+    motion = "nexora::app::PrescribedMotion"
+    motion_id = compounds.get(motion)
+    require(motion_id, f"{build}: missing internal class {motion}")
+    motion_page = Page(docs / "html" / f"{motion_id}.html")
+    require(motion_page.path.name in home.links, f"{home.path}: missing link to {motion}")
+    require_phrases(motion_page.text, ("outlive every copy of the trajectory",), motion_page.path)
+
     require("#pri-attribs" in wcsph_page.links and "Private Attributes" in wcsph_page.text,
             f"{wcsph_page.path}: missing Private Attributes section link")
     private_fields = definitions[wcsph].findall("sectiondef[@kind='private-attrib']/memberdef[@kind='variable']")

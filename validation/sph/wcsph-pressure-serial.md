@@ -1,6 +1,6 @@
 # WCSPH 三维压力算子的 Serial 验证
 
-单进程 Kokkos Serial 上，静态构型测试按格网的 owned 行数分配输出，将只读邻域和密度输出传给 `evaluate_density_3d`。纯流体压力测试调用生产步进使用的 `evaluate_step_pressure_3d`，普通 ghost 构型调用支持本地支撑域重构的 `evaluate_pressure_3d`。两者均用有限正的参考密度、声速和指数建立 Tait 状态方程。实际 WCSPH 推进使用显式初态密度和随后由连续性方程校正的密度。[压力接口](../../src/methods/sph/Pressure3D.hpp) · [格索引](cell-begin-serial.md) · [Velocity Verlet](wcsph-verlet-serial.md)
+单进程 Kokkos Serial 上，静态构型测试按格网的 owned 行数分配输出，将只读邻域和密度输出传给 `evaluate_density_3d`。纯流体压力测试调用生产步进使用的 `evaluate_step_pressure_3d`，普通 ghost 构型调用支持本地支撑域重构的 `evaluate_pressure_3d`。两者均用有限正的参考密度、声速和指数建立 Tait 状态方程。实际 WCSPH 推进使用显式初态密度，并按连续性方程推进密度。[压力接口](../../src/methods/sph/Pressure3D.hpp) · [格索引](cell-begin-serial.md) · [现行时间积分](central-difference-serial.md)
 
 ## 由密度到压力加速度
 

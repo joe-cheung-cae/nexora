@@ -1,11 +1,11 @@
 # SPH-002 三维 cellBegin 的 Serial 验证
 
-本切片在私有 `nexora_methods_sph` 中实现单进程、非周期、固定半径的三维格搜索，由 `nexora_participants_sph` 的 `Participant3D` 在 Simulation 窗口中运行。代表性密度计算采用选型实验的三维 M₄ 核，固定 `h = 1`、`R = 2`。真实物理算例及其参数由 BASE-001/SPH-001 另行验证。[任务范围](../../docs/architecture/migration-roadmap.md#sph-cell-begin)
+私有 `nexora_methods_sph` 提供单进程、非周期的三维格搜索。每个算例使用固定平滑长度 `h`（默认 1 m），格宽和三维 M₄ 核的支持半径均为 `R = 2h`。静态构型可直接建格并用只读 `NeighborView3D` 求值。时间推进由 `Simulation::run` 驱动内部 `WcsphParticipant3D`，初始化显式提供流体初速和初始密度，格网随每步几何更新。[任务范围](../../docs/architecture/migration-roadmap.md#sph-cell-begin) · [现行 WCSPH 契约](../../docs/architecture/sph-3d-refactor-plan.md#现行单求解器契约) · [现行积分公式](central-difference-serial.md#时间离散与启动)
 
 <a id="simulation-window"></a>
-## Simulation 窗口
+## 历史 Simulation 窗口
 
-`Participant3D` 初始化时从流体和可选固定壁建立独立的格索引。显式给出的初始密度按稳定 ID 对齐到流体行。省略初始密度时，只能读取初态的核求和诊断。时间积分由 `Simulation` 通过 `ParticipantIF` 协调。[参与者接口](../../src/participants/sph/Participant3D.hpp)
+本节保留 2026-11-20 验证时的接口和结果。旧窗口接口可在历史修订 `e39ca40` 查阅，现行调用见上文。`Participant3D` 初始化时从流体和可选固定壁建立独立的格索引。显式给出的初始密度按稳定 ID 对齐到流体行。省略初始密度时，只能读取初态的核求和诊断。[旧参与者接口](https://github.com/joe-cheung-cae/nexora/blob/e39ca40974044dbc9cc564a8a560b7b69a1b3931/src/participants/sph/Participant3D.hpp) · [旧 Simulation 接口](https://github.com/joe-cheung-cae/nexora/blob/e39ca40974044dbc9cc564a8a560b7b69a1b3931/include/nexora/simulation/Simulation.hpp)
 
 | 操作 | 可观察的状态 |
 |---|---|
@@ -16,11 +16,11 @@
 
 几何层按稳定 ID 比较粒子。`topology` 跟踪成员与 ownership，`geometry` 跟踪成员及坐标，`layout` 跟踪槽位、owned 行和输入映射。独立构型可直接更新格表并重算核密度。积分期间粒子成员、质量与 ownership 固定。[几何与版本测试](../../tests/methods/sph/cell_grid_tests.cpp)
 
-默认预算为 64 份外部快照记录和 256 MiB 受控载荷。固定壁初始化的合并缓冲、快照持有的格表与字段、积分工作区及预提交副本均按生命周期占用额度。共享格表和映射按同一分配计一次。`max_cells` 单独限定稠密格数。应用在 Kokkos 关闭前释放快照。[几何状态与预算](../../src/participants/sph/Geometry3D.cpp) · [积分工作区](wcsph-integration-workspace-serial.md)
+当时的默认预算为 64 份外部快照记录和 256 MiB 受控载荷。固定壁初始化的合并缓冲、快照持有的格表与字段、积分工作区及预提交副本均按生命周期占用额度。共享格表和映射按同一分配计一次。`max_cells` 单独限定稠密格数。应用在 Kokkos 关闭前释放快照。[旧几何状态与预算](https://github.com/joe-cheung-cae/nexora/blob/e39ca40974044dbc9cc564a8a560b7b69a1b3931/src/participants/sph/Geometry3D.cpp) · [历史积分工作区](wcsph-integration-workspace-serial.md)
 
 ### 历史窗口验证结果
 
-以下数据来自当时允许外供窗口终点字段的实现。现行静态构型对照直接调用网格和算子，事务回归在内部积分路径执行。[积分窗口测试](../../tests/methods/sph/verlet_window_tests.cpp)
+以下数据来自当时允许外供窗口终点字段的实现。现行回归直接调用格网和静态算子，并通过 WCSPH 单步核对发布与失败后已接受状态的保留。[现行积分回归](../../tests/methods/sph/verlet_window_tests.cpp)
 
 在 Apple M2 Pro、macOS 27.2.1 arm64（26B131）上，使用 AppleClang 21.0.0.21000401、C++20、CMake 4.4.3、Ninja 1.13.2、Kokkos 5.2.2 Serial 和 GoogleTest 1.17.0 实跑。四组离线验证从 `2026-11-20T08:20:45+08:00` 持续至 `2026-11-20T08:22:01+08:00`，均从空构建目录开始，依赖检查和测试退出 0，零跳过。
 
@@ -38,7 +38,7 @@
 ## 方法与对照
 
 - 调用者提供指定的 `Kokkos::Serial` 实例、HostSpace 粒子字段和稠密格数预算。网格按 `floor(x/R)` 等三个轴向格号确定包围盒，检查容量，再按格号及完整 64 位稳定 ID 排序。设 `p = numeric_limits<real>::digits`，支持的坐标范围为 `−2^p R ≤ x < 2^p R`，超出时返回 `unsupported`。重复 ID、非有限坐标、非正或非有限质量、非法 ghost 标记及不够的格数预算均返回错误。[建格](../../src/methods/sph/neighbors/CellGrid.cpp)
-- 每个快照独立持有重排后的位置 SoA 和质量，并持有只读的格表、ID、ghost 标记、双向槽位置换及 owned 行映射。格表以源粒子数收尾，空格两端相等。每个 owned 目标最多扫描 9 个连续 x 区间，覆盖裁剪后的 27 格。按该步坐标与闭支撑域筛选非自身粒子，ghost 只读。[遍历](../../src/methods/sph/neighbors/CellGrid.hpp)
+- 独立建格或更新所得的 `CellGrid` 持有本构型的重排字段、只读格表、双向槽位置换及 owned 行映射。格表以源粒子数收尾，空格两端相等。`NeighborView3D` 对每个 owned 目标最多扫描 9 个连续 x 区间，覆盖裁剪后的 27 格。按当前坐标与闭支撑域筛选非自身粒子，ghost 只读。[遍历](../../src/methods/sph/neighbors/NeighborView3D.hpp)
 - 对上述相邻格内的候选，两个精度均采用同一规则。以 `real` 计算分量差，沿 x、y、z 依次累加平方（y、z 使用 FMA），保留 `d² ≤ R²` 的非自身邻居。相隔两格的粒子不会进入候选集合。
 - 输出行按 `owned_slots()` 映射回稳定 ID。密度包含一次自身贡献及各邻居的质量加权 M₄ 核贡献。无量纲核值按配置的 `real` 求值和累加，最后除以 `h³`。非有限或超过输出精度上限的结果使本次求值失败。[密度核](../../src/methods/sph/Density3D.cpp)
 - 测试在原始输入上逐 owned 行扫描全部源，按舍入平方距离独立判断邻居，以稳定 ID 建立显式 CSR。逐行精确比较完整邻居集合并检查重复边，再沿 CSR 逐行用等价的截断幂形式计算参考密度。密度相对误差限为 `32 × (邻居数 + 1) × ε(real)`，涵盖输出舍入及不同累加顺序。该主机的 `long double` 有 53 位有效精度。[逐粒子测试](../../tests/methods/sph/cell_grid_tests.cpp)
@@ -57,7 +57,7 @@
 
 ## 跨步离线执行结果
 
-`2026-11-19T17:27:05+08:00` 至 `2026-11-19T17:28:55+08:00`，在下节记录的同一 Apple M2 Pro 和工具链上完成四组全新离线构建。每组均通过依赖检查、全部 17 项三维测试和安装包检查，零跳过。
+历史结果于 `2026-11-19T17:27:05+08:00` 至 `2026-11-19T17:28:55+08:00` 在下节记录的同一 Apple M2 Pro 和工具链上取得，覆盖四组全新离线构建。每组均通过依赖检查、全部 17 项三维测试和安装包检查，零跳过。
 
 | 配置 | 常规 CTest（含三维用例） | 安装包 CTest | 包内消费者 |
 |---|---:|---:|---:|
@@ -87,7 +87,7 @@
 
 ## 复跑
 
-在仓库根目录执行以下命令，使用与构建类型匹配的本地依赖。每次全新验证选用新的构建和日志目录。[离线依赖供应](../../docs/architecture/serial-ci-validation.md)
+从当前检出的仓库根目录复跑格网与 WCSPH 回归，使用与构建类型匹配的本地依赖。每次全新验证选用新的构建和日志目录。[离线依赖供应](../../docs/architecture/serial-ci-validation.md)
 
 ```sh
 for config in Debug Release; do
@@ -103,9 +103,9 @@ done
 已有构建可单独运行三维用例。
 
 ```sh
-ctest --test-dir build/sph-002-rerun/release-double --no-tests=error -R 'Sph(CellGrid|Geometry3D|VerletWindow)[.]' --output-on-failure
+ctest --test-dir build/sph-002-rerun/release-double --no-tests=error -R 'Sph(CellGrid|Geometry3D|Verlet)[.]' --output-on-failure
 ```
 
 ## 接入边界
 
-静态构型的核密度与 WCSPH 压力直接在同一格表求值。三维时间积分由 Velocity Verlet 生成候选位置，在两端格表上求连续性密度变化率。MPI halo、持久 checkpoint 和其他执行空间待各自接入与验证。[压力窗口](wcsph-pressure-serial.md) · [多步积分](wcsph-verlet-serial.md) · [P1-07 一维固定 CSR](serial.md)
+静态构型的核密度与 WCSPH 压力可读取同一格网的查询视图。积分路径从已接受状态推进流体，在新格网上求步末连续性密度变化率与压力加速度，供后续步使用。MPI halo、持久 checkpoint 和其他执行空间待各自接入与验证。[压力算子](wcsph-pressure-serial.md) · [现行多步积分](central-difference-serial.md) · [P1-07 一维固定 CSR](serial.md)

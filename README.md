@@ -1,6 +1,6 @@
 # Nexora
 
-Nexora is a C++ foundation for high-performance multiphysics simulation. It uses Kokkos for numerical storage and execution. The current Serial CPU implementation includes field management, simulation state and time-step control, a Reference case CLI, and an internal one-dimensional SPH density calculation.
+Nexora is a C++ foundation for high-performance multiphysics simulation. It uses Kokkos for numerical storage and execution. The current Serial CPU implementation includes field management, simulation state and time-step control, a Reference case CLI, and an internal three-dimensional WCSPH solver with fixed and prescribed moving walls.
 
 ## Quick start
 
@@ -45,7 +45,9 @@ See the [contribution guide](CONTRIBUTING.md#api-documentation) for validation.
 
 - [Build and validation](docs/architecture/build-and-validation.md)
 - [Architecture and roadmap](docs/architecture/overview.md)
-- [Serial SPH validation](validation/sph/serial.md)
+- [Three-dimensional WCSPH contracts](docs/architecture/sph-3d-refactor-plan.md#现行单求解器契约)
+- [Three-dimensional WCSPH Serial validation](validation/sph/central-difference-serial.md)
+- [One-dimensional fixed-CSR SPH fixture](validation/sph/serial.md)
 
 ## Contributing
 
