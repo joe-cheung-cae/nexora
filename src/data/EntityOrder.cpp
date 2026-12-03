@@ -166,7 +166,7 @@ Result<ReorderedCsr> CsrAdjacency::reorder(const Kokkos::Serial& exec, const Ent
             });
         exec.fence("reordered CSR ready");
         return ReorderedCsr{CsrAdjacency(rows, columns, topology_, offsets, indices),
-                            std::move(row_map).value(), std::move(column_map).value()};
+                            std::move(row_map).value()};
     } catch (const std::bad_alloc&) {
         return Status{StatusCode::resource_exhausted, "cannot allocate reordered CSR"};
     } catch (const std::exception&) {

@@ -1,16 +1,21 @@
-# WCSPH 三维积分工作区验证
+# 三维 WCSPH 的积分工作区
 
 ## 工作区生命周期
 
-`Participant3D` 从 accepted 快照读取位置、速度、密度和压力加速度，每次窗口试算执行一次 Velocity Verlet 推进。工作区使用 Kokkos Serial 的 managed `HostSpace` Views，受参与者的资源预算约束。[积分与窗口实现](../../src/participants/sph/Participant3D.cpp)
+`WcsphParticipant3D` 持有已接受状态，`WcsphStep3D` 持有可复用的位置缓冲和派生的 `CellGrid` 缓存。两者共用参与者的资源预算，并在同一 Kokkos Serial 实例上处理 HostSpace 数值字段。[状态与工作区声明](../../src/participants/sph/WcsphStep3D.hpp) · [参与者](../../src/participants/sph/WcsphParticipant3D.cpp)
 
-- 漂移阶段写入候选坐标和半步速度。格表整理完成后，候选几何持有独立坐标。坐标暂存可复用为连续性阶段的速度暂存，半步速度留至最后一次半踢。
-- 连续性阶段通过格表的双向排列保持稳定粒子 ID 与旧密度率、预测密度率和校正密度的对应。校正完成后，速度暂存、旧行映射与两组速率即可释放。压力计算读取校正密度，末次半踢完成后生成新的速度和声学 CFL 上限。
-- 工作区按参与者跨步复用。如果输出字段或压力工作区的预算预留失败，则释放已用完的连续性缓冲，只重试本次字节预留。半步速度与校正密度保留至本步计算完成。
-- 几何、密度、压力、压力加速度与速度一并发布为只读状态。预算或数值检查失败时，`Simulation` 恢复该窗口，保留原 accepted 快照、时钟和 CFL 上限。调用方可用合法步长重新开窗。[窗口契约](../../include/nexora/simulation/Simulation.hpp)
+1. 步进器从已接受的速度、压力加速度和重力计算候选流体位置，写入本步的壁位置，再更新邻域。如果输入已按新格序排列，候选几何使用格网字段，位置暂存可留给下一步。需要重排时，候选几何保留原输入槽序的位置缓冲与预算票据。[坐标与格网更新](../../src/participants/sph/WcsphStep3D.cpp)
+2. 新的流体行通过行映射匹配同一稳定 ID 的当前和前一时间层。步进器写入步末密度、速度，再用步末邻域计算连续性密度率、Tait 压力、Adami 壁压和压力加速度。最大流速与壁组采样约束确定下一步上限。积分公式、启动和变步长处理见[中心差分积分](central-difference-serial.md)。
+3. 通过全部检查后，参与者将前一时间层所需的字段读权和预算票据转入历史，并发布候选状态。预算或数值检查失败时，原已接受状态、历史和步长上限仍有效。直接驱动参与者时可从该状态重试。经 `Simulation::run` 失败后，协调器进入 failed，时钟停在最后成功的一步。[单步与失败契约](../../docs/architecture/sph-3d-refactor-plan.md#现行单求解器契约)
+
+预算预留失败时，步进器可释放闲置的位置缓冲，再尝试本次预留。已初始化且空闲时，`release_workspace()` 可显式释放位置缓冲与格网缓存。已提交几何、行映射和积分历史继续存活，因此可以按行读回流体、按 ID 读回壁，并在下一步从已接受几何重建格网。[步进器实现](../../src/participants/sph/WcsphStep3D.cpp) · [工作区与读回接口](../../src/participants/sph/WcsphParticipant3D.hpp)
 
 ## Serial 回归
 
-回归用例覆盖稳定 ID 的跨格推进、预算拒绝与重试、accepted 和 trial 快照的保活与发布，以及全空和仅固定壁两种零 owned 路径。使用 [Serial 验证器](../../tools/validate_serial.py) 检查 Debug 和 Release 的 float、double 配置，以及安装后的独立消费。[积分窗口测试](../../tests/methods/sph/verlet_window_tests.cpp) · [连续性测试](../../tests/methods/sph/continuity_tests.cpp)
+`ReusedWorkspaceIsReleasedWithoutChangingCommittedRows` 核对释放工作区前后的粒子读数。`CommittedNeighborsAndRatesSurviveGridEviction` 按稳定 ID 核对邻居与密度率。`RegularStepBudgetFailureAllowsShorterRetry` 检查同一起点的短步重试。可在已配置的 Serial 测试构建中单独运行这些用例。[回归实现](../../tests/methods/sph/verlet_window_tests.cpp)
 
-在 Apple M2 Pro、macOS arm64、Apple Clang 21.0.0 和 Kokkos 5.2.2 Serial 上，Release 复验完成于 `2026-11-20T17:24:10+08:00`，Debug 复验完成于 `2026-11-20T17:24:45+08:00`。两种构建的常规 CTest 均为 float 132/132、double 131/131，各含 66 项 SPH 测试。四组的依赖检查、精度校验和安装后消费测试均通过。
+```sh
+cmake --build --preset cpu-debug --target nexora_sph_tests
+ctest --preset cpu-debug --no-tests=error --output-on-failure \
+  -R 'SphVerlet\.(ReusedWorkspaceIsReleasedWithoutChangingCommittedRows|CommittedNeighborsAndRatesSurviveGridEviction|RegularStepBudgetFailureAllowsShorterRetry)$'
+```

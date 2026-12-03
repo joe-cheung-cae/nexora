@@ -87,9 +87,6 @@ if(NEXORA_BUILD_DOCS)
     include(cmake/NexoraDocs.cmake)
 endif()
 
-add_subdirectory(validation/sph/fixed_csr)
-add_subdirectory(benchmarks/sph)
-
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()

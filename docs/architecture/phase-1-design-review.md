@@ -1,12 +1,12 @@
 # Nexora Phase 1：Kokkos 基础与代表性切片评审
 
-修订时间 `2026-11-20T19:20:01+08:00`。**当前已实现 Serial CPU 基础与 同步单求解器推进、字段权限、本地传输和预算。P1-07 的 Serial CPU 代表性切片通过审查修复后的回归验收。完整 Phase 1 仍开放。**
+修订日期 `2026-12-03`。**当前已实现 Serial CPU 基础、同步单求解器推进、字段权限、本地传输和预算。P1-07 的 Serial CPU 数值与生命周期证据来自三维 SPH 回归。完整 Phase 1 仍开放。**
 
 唯一架构入口：[overview](overview.md)。关键类型和生命周期：[kokkos-design](kokkos-design.md)。当前源码、旧类型/target 处置及归档逐项映射：[migration-roadmap](migration-roadmap.md)。依赖版本和离线过程：[build-and-validation](build-and-validation.md)。
 
 ## 1. 当前基础与 Phase 1 出口
 
-当前实现包含 exact Kokkos Serial 包、typed View 执行测试、经 `nexora::data` 的安装消费，以及使用真实 Kokkos 数组的 reference 状态/参与者。后者复用现有 Simulation，覆盖独立试算、提交、主动恢复、数值失败、重试和重放。旧 host Buffer、同步 ExecContext、旧字段 View 与其导出已删除；字段元数据及单参与者控制保留。没有真实方法求解器、分布式 halo 或持久 checkpoint。实际证据见 [CPU 切片验证](kokkos-cpu-slice-validation.md)和[参考生命周期验证](reference-lifecycle-validation.md)；dummy 测试和历史 CPU/设备描述不替代新路径的执行证据。
+当前实现包含 exact Kokkos Serial 包、typed View 执行测试、经 `nexora::data` 的安装消费，以及使用真实 Kokkos 数组的 reference 状态/参与者。旧 host Buffer、同步 ExecContext、旧字段 View 与其导出已删除；字段元数据及单参与者控制保留。Reference 与内部三维 WCSPH 通过 `Simulation` 同步推进。分布式 halo 和持久 checkpoint 尚待实现。[CPU 切片验证](kokkos-cpu-slice-validation.md) · [参考生命周期验证](reference-lifecycle-validation.md) · [现行 WCSPH 契约](sph-3d-refactor-plan.md#现行单求解器契约)
 
 P1 直接交付 Kokkos 默认 CPU 和可选 CUDA 的**同一算子源码**、typed 字段、权限/外部 owner、accepted/trial 与恢复，以及 SPH 非规则邻域、FVM 面通量/单元累积两个代表性结构切片。简单标量 reference 保留用于基础生命周期测试。P1 不关闭完整 SPH/DEM 或 FVM solver 的物理验证，不提前宣称 FEM/LBM/MBD 已可用。
 
@@ -24,7 +24,7 @@ P1 直接交付 Kokkos 默认 CPU 和可选 CUDA 的**同一算子源码**、typ
 | **P1-04 lease、外部 owner 与交换快照** | `include/nexora/data/{FieldAccess,TransportView}.hpp`、`src/data/`、`tests/data/`、`tests/interop/`；`nexora::data`，必要私有 `nexora_interop_cuda` | 前置 P1-03；CUDA 部分集成 P1-05。整 allocation 权限仲裁、managed/unmanaged、可观察外部 owner、进程内 consumer-complete、显式 pack/staging。只实现 P1 本地 TransportView fixture，MPI request 在 P2。 | V3/V4 低层子项；提前释放 caller、多读者、写冲突、关闭、部分失败均可观察；正确复制/转换与保活，不新建 allocator/queue/event。状态发布与失败清理 V7 在 P1-06 之后验收。 |
 | **P1-05 typed 算子与 execution 实例** | `src/methods/reference/{Relaxation,Instantiations}.hpp/.cpp`、`tests/methods/`、必要 `src/interop/cuda/` 私有实现；`nexora_methods_reference` | 前置 P1-02/03；与 P1-04 联调。同一 template source 实例化 Serial/OpenMP（选中时）/Cuda；每次 dispatch 显式 exec 实例；仅在必要边界 fence。 | V3/V5；CPU/CUDA 同输入数值；非默认实例、跨实例交接和外部 stream fixture；拒绝未构建组合；原生类型仅私有互操作。 |
 | **P1-06 参考参与者与同步单步** | `src/participants/reference/`、`include/nexora/participant/`、`src/simulation/`、`tests/simulation/`；`nexora_participants_reference`、`participant_api/simulation` | 前置 P1-03/04/05 及 P1-01b reference 基准。一步内独立候选数组、历史、控制序列、只读快照和预算。 | V5/V7 的 reference 子项。真实 Kokkos 数组与时钟在成功时一次推进，失败时保留最后一次发布并释放临时资源。 |
-| **P1-07 SPH 代表性切片** | `validation/sph/fixed_csr/`、`tests/methods/sph/`、`benchmarks/sph/`，共用 `nexora_sph_fixed_csr_fixture`。 | 前置 P1-01b 对应数学基准、P1-03、P1-04、P1-05、P1-06。用固定 CSR 验证非规则邻域、稳定 ID、粒子场和获准阶段公式及归约。 | V6-SPH/V8；零/长邻域、重排、版本失效、CPU/CUDA、历史回放与含转换的端到端耗时；不能只提交规则 SAXPY 结果。 |
+| **P1-07 SPH 代表性切片** | `tests/methods/sph/`、`validation/sph/`；三维方法和参与者的内部目标及 `nexora_sph_tests`。 | 前置 P1-01b 对应数学基准、P1-03、P1-04、P1-05、P1-06。用三维格网和独立全扫描对照验证非规则邻域、稳定 ID、粒子场及阶段算子。 | V6-SPH/V7/V8；空邻域、拥挤邻域、重排、版本更新、单步发布和失败保留、CPU/CUDA 与含转换的端到端耗时。 |
 | **P1-08 FVM 代表性切片** | `src/methods/fvm/` 的 FaceFlux/CellAccumulation/Topology；`tests/methods/fvm/`、`validation/fvm/`、`benchmarks/fvm/`；`nexora_methods_fvm` | 前置 P1-01b 对应数学基准、P1-03、P1-04、P1-05、P1-06。cell/face 分域、owner/neighbour/patch/CSR；独立 face 输出→cell 累积，保留原守恒方向约定。 | V6-FVM/V8；内部面唯一逻辑通量、边界面、非均匀连接；CPU/CUDA 和全局通量预算通过；完整压力校正在 P3。 |
 | **P1-09 case 与装配能力** | `apps/nexora/`、拟 `schemas/reference/`、`cases/reference/`、CLI tests；`nexora` | 前置 P1-02/06；schema 可在契约冻结后准备。versioned key=value reference fixture、validate/plan/run 共用校验；built/available/validated 分开；取消 provider 选择键。 | V9；非法/重复键、时间/量子/NaN/Inf、未支持组合明确失败；plan 列复制、布局转换与同步边界；run 不隐式选另一设备。 |
 | **P1-10 验收与端到端性能** | `tests/`、`validation/`、`benchmarks/`、`.github/workflows/ci.yml` 与受控 GPU runner 文档；测试叶 target | 前置 P1-02、P1-03、P1-04、P1-05、P1-06、P1-07、P1-08、P1-09；各 profile 的预检可随对应任务开展，汇总关闭须全部满足。固定独立 oracle、重复策略、manifest 和时序统计。受控致命错误只在隔离测试进程，不在正常进程强行恢复设备。 | V1–V9 的候选行为与 V10 预检，全部结果按实际 profile 记录；V1 最终包消费和 V10 最终删除检查由 P1-11 完成。硬件/驱动/编译器/架构/输入/hash/时间/skip 俱全，无设备不算通过。 |
@@ -44,19 +44,9 @@ double 配置的原稿数值门槛不变：`λ=1 s⁻¹, x₀=1, q₀=0, T=1 s`�
 
 ### 3.2 SPH 非规则邻域切片
 
-必须包含不规则空间分布、不同邻居数、空邻域、长邻域、boundary/ghost 标志及至少一次粒子重排。数据规模包含可人工检查的小例和超出缓存/体现设备带宽的案例；冻结邻域列表、self inclusion、支持半径和对称性约定。测试执行邻域 gather、获准的密度或相互作用阶段以及全局归约；独立 scalar oracle 在测试中计算同一公式，不能成为产品 native CPU 路线。
+三维格网回归覆盖不规则分布、空邻域、拥挤邻域、ghost、支持边界及粒子重排。独立全扫描构造显式 CSR 作为对照，按稳定 ID 精确比较邻居集合，并按对应精度的判据核对 M₄ 密度与压力加速度。[格索引与参考](../../validation/sph/cell-begin-serial.md) · [压力公式与参考](../../validation/sph/wcsph-pressure-serial.md)
 
-`P1-01b` 的 [SPH 一维密度小算例](../../validation/baselines/sph-density-1d-v1.md) 已冻结核函数、输入、精确参考答案、误差判据及 SHA-256。P1-07 按此基准精确核对稳定 ID、CSR 关系和重排，并按精度核对密度与归约。真实 `BASE-001/SPH-001` 继续独立验收。
-
-P1-07 的 Serial CPU 验证包含密度与归约边界、重排和版本失效、快照预算和失败清理，以及小／大规模端到端与内存计量。固定 CSR 实现由一维测试与显式 benchmark 共用。三维静态几何、密度与压力通过格索引和算子接口验证，三维 WCSPH 时间推进通过内部 `sph::WcsphParticipant3D` 和 `Simulation::run` 验证。CUDA 实机数值和性能仍待验收。[Serial CPU 验证记录](../../validation/sph/serial.md) · [三维邻域设计与实施](migration-roadmap.md#sph-cell-begin)
-
-#### 3.2.1 Serial 固定 CSR 验证夹具
-
-固定 CSR 在初始化时用计算精度下的距离校验每条边是否位于闭支持域内。重排保留邻接关系。M₄ 算子按原 CSR 顺序计算每个 owned 行，单计自身项，ghost 只读。核权重由现行分段多项式直接求值，再乘邻居质量。[密度算子](../../validation/sph/fixed_csr/Density.cpp) · [边界回归](../../tests/methods/sph/sph_tests.cpp)
-
-一次 Kokkos `parallel_reduce` 写入每行的 `real` 密度，并将该值累加到普通 `double` 诊断和。归约结果有限且落在 `real` 的范围内才转换并交给 participant。失败时保留已提交状态。[Kokkos 归约语义](https://kokkos.org/kokkos-core-wiki/API/core/parallel-dispatch/parallel_reduce.html#semantics)
-
-跨步读取持有完整 `Snapshot`，通过数量及按索引取值的接口读取布局和密度。副本共享快照记录与读授权，布局和密度各自持有载荷预算。重排单独预留临时空间。一步计算完成后将同一密度分配转为只读并发布。Serial 四配置及两种精度的基准结果见验证记录。[快照接口](../../validation/sph/fixed_csr/Participant.hpp) · [Serial 验证](../../validation/sph/serial.md)
+三维 WCSPH 时间推进通过 `WcsphParticipant3D` 和 `Simulation::run` 验证。积分算子对粒子速度平方取全局最大值，用于计算声学步长上限。Serial 回归覆盖步长约束、同步发布及失败后保留已接受状态。完整 Phase 1 仍需 CUDA 实机数值验证，以及包含小算例和超出缓存规模算例的端到端性能验收。`BASE-001/SPH-001` 的物理与性能证据独立验收。[积分实现](../../src/methods/sph/Verlet3D.cpp) · [积分与 Serial 验收](../../validation/sph/central-difference-serial.md)
 
 ### 3.3 FVM 面通量与单元累积切片
 
@@ -65,7 +55,7 @@ P1-07 的 Serial CPU 验证包含密度与归约边界、重排和版本失效�
 
 夹具包含非均匀体积、不同每单元面数、内部面和 boundary patch、owner/neighbour，与 cell-face CSR 的双向一致性；两阶段为获准的面通量计算，然后用 Kokkos cell gather/累积验证预算与结果。可用预先规定的 face-flux 数据独立验证累积，但**只拷贝预给通量不足以关闭 face-flux 计算任务**：P1-01 仍须冻结有独立 oracle 的具体标量通量公式/边界方案和误差标准。完整压力–速度耦合、GCL、收敛阶在 P3 另验，不以结构切片冒充完整 FVM 认证。
 
-新增基准若涉及数值公式、默认值或容差选择，须记录独立数学决策。SPH 小算例记录见 §3.2，FVM 基准待定。性能样本必须和数值样本使用相同算法约定。
+新增基准若涉及数值公式、默认值或容差选择，须记录独立数学决策。三维 SPH 参考见 §3.2，FVM 基准待定。性能样本必须和数值样本使用相同算法约定。
 
 <a id="acceptance"></a>
 ## 4. 构建、数值、生命周期与性能验收矩阵
@@ -79,7 +69,7 @@ P1-07 的 Serial CPU 验证包含密度与归约边界、重排和版本失效�
 | **V3 执行实例与拷贝** / 04,05 | CPU 与 CUDA 同 source；H2H/H2D/D2H/D2D；两个独立 execution instances；同实例数据链、跨实例交接、显式非默认 CUDA stream fixture | 检查实际结果与先后关系；同实例无逐 stage host wait；跨实例 fence 或获准 bridge 建依赖；producer 未完成不得交 MPI/SDK；host 不直接解引用 device pointer。内存复制只对已验证空间组合开放。 |
 | **V4 owner / 多消费者 / 关闭** / 04 | managed 末 handle 提前释放、unmanaged 真 owner 计数；两个读消费者，一快一慢；读写冲突、外部 resize、caller 退出、初始化中断、flight 预留失败、close | 生命周期记录证明最后访问后恰好一次释放；写授权不会由引用计数推断；有任何 reader 时不可复用 bank；无在途工作才能销毁 owner/stream/ScopeGuard；部分失败无漏释放或 UAF。通过受控同步/延迟安排强制覆盖在途状态。 |
 | **V5 reference CPU/CUDA 数值** / 05,06 | §3.1 固定公式/输入/精度；小样本与较大样本；同一 template CPU 和 CUDA 实机执行 | §3.1 原门槛全部通过；记录独立 oracle 与收敛表。OpenMP 若启用同验。不能以 CUDA smoke 或编译通过替代。 |
-| **V6-SPH 非规则邻域** / 07 | §3.2；邻域遍历+阶段算子+全局归约；CPU/CUDA，重排前后按 stable ID 比较；空邻域、长邻域和边界样本 | CSR/ID 精确检查；按冻结公式与容差数值对照；错误位置/拓扑版本会重建或拒绝；重复 reduction 与并发写路径受控；不得用规则标量循环代替。 |
+| **V6-SPH 非规则邻域** / 07 | §3.2 的三维邻域遍历、阶段算子和全局归约。CPU/CUDA 分别覆盖空邻域、拥挤邻域和边界样本，重排前后按稳定 ID 比较。 | 用独立全扫描 CSR 核对邻居 ID，按已批准公式与容差核对数值、重复归约与并发写入的结果。粒子位置或拓扑变化时检查格网更新与版本。 |
 | **V6-FVM 通量与累积** / 08 | §3.3；cell→face flux→cell accumulation；边界面与非规则 CSR；CPU/CUDA，对照 independent scalar oracle | 每内部面唯一值/相反贡献；全局内部通量抵消、边界预算与单元结果满足既有容差；不更改 pressure/measure convention。单元独占 gather 与经批准累积策略分别验证。 |
 | **V7 单步发布与失败清理** / 06,07,08 | 批量推进、数值和资源失败、下一步上限、全部临时资源清理、保留旧只读输出。WCSPH 用物理、几何和受控预算触发失败。 | 单步成功各更新一次已接受字段、版本和时钟。单步失败结束运行，先前数值、历史、步计数保持可读。致命设备失败在隔离进程验证退出和发布边界。 |
 | **V8 端到端性能** / 07,08,10 | reference 只作辅助；SPH/FVM 小/大规模、代表性度分布；包含 layout pack/unpack、host/device copy、allocation、同步、归约读回与单步发布 | 完整完成时间、吞吐、峰值 host/device memory、分配次数/bytes、复制量、转换成本、fence 次数/等待、预热/稳态分别报告；同公式/输入/容差下对比 CPU/CUDA；只有 kernel launch 时间无效。无既有数字时先建立基线，不声称 speedup 或编造百分比门槛。 |
@@ -116,7 +106,7 @@ Kokkos 单一路线已定，本表不要求再次确认选型。本次旧 core �
 | 项目 | 本稿提出的具体决定 | 尚需维护者批准/提供 |
 |---|---|---|
 | A1 源码与构建实施包 | 按 P1-01–11 实施；Kokkos 5.2.2 exact commit、C++20、CMake 3.25.2+、Serial 默认；一次切换删除 exec API/导出 | 本次旧容器与 exec 的不兼容删除已获授权；其余范围及仓库外 consumer 的迁移按实际需求确认。无需保留永久旧 facade。 |
-| A2 数值基准 | 保留 §3.1 原 reference 公式与容差。SPH 一维小算例已按 §3.2 固定出处、原创输入、独立答案与容差。 | 按 §3.3 冻结 FVM 阶段公式、输入、独立答案和容差。真实 SPH/DEM 参考来源和复用权利由 `BASE-001` 跟踪。 |
+| A2 数值基准 | 保留 §3.1 原 reference 公式与容差。三维 SPH 的独立参考与判据见 §3.2。 | 按 §3.3 冻结 FVM 阶段公式、输入、独立答案和容差。真实 SPH/DEM 参考来源和复用权利由 `BASE-001` 跟踪。 |
 | A3 实机资源 | CPU Serial 为默认；另验 OpenMP profile；CUDA 需要 Linux/NVIDIA runner，显式架构与匹配 NVCC/host compiler；HIP 留 P6 | 提供可持续使用的 runner、OS、GPU/架构、driver、NVCC/toolkit、host compiler/stdlib 精确配置，按 [首个 CUDA 契约](build-and-validation.md#cuda-build-contract) 锁定并批准；目前均未知，不能用上游最低版本代替实际配置。CPU 可以先交付，完整 P1 CUDA 验收保持开放至取得证据。 |
 | A4 依赖制品与分发 | 独立获取并校验 Kokkos tag/commit/source digest，存入本地 artifact cache；configure 不联网；保留 Apache-2.0 WITH LLVM-exception notices | 确定离线制品保管位置/来源记录；项目自身许可证仍按 ADR-014 单独决策，不阻止本轮设计。 |
 | A5 外部 engine 与高级集成 | 本轮只确定边界，不选择 Chrono/Newton 的生产引擎，不建设 Warp provider | 未来立项时批准具体 engine/formulation/恢复级别及复用权利；不作为 P1 通用基础设施实施的前置。 |

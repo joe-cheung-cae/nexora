@@ -17,8 +17,6 @@ RETIRED_TARGETS = {"nexora_exec_api", "nexora_exec_cpu", "nexora_exec_tests",
 RETIRED_PUBLIC_HEADERS = {"core/ArrayView.hpp", "core/math/Vec.hpp", "core/math/Tensor.hpp",
                           "data/FieldView.hpp"}
 
-FIXED_CSR_TARGET = "nexora_sph_fixed_csr_fixture"
-FIXED_CSR_LINKS = {FIXED_CSR_TARGET, "nexora_simulation"}
 SPH_LEAF_LINKS = {"nexora_participants_sph", "nexora_simulation"}
 SOLVER_ERRORS_TARGET = "nexora_solver_errors"
 ALLOWED_LINKS = {
@@ -38,14 +36,12 @@ ALLOWED_LINKS = {
     "nexora_participants_sph": {
         "nexora_participant_api", "nexora_methods_sph", "nexora_data", "Kokkos::kokkos",
         SOLVER_ERRORS_TARGET},
-    FIXED_CSR_TARGET: {"nexora_participant_api", "nexora_data", "Kokkos::kokkos"},
-    "nexora_sph_benchmark": FIXED_CSR_LINKS,
     "nexora": {"nexora_core", "nexora_simulation", "nexora_participants_reference",
                "Kokkos::kokkos", "MPI::MPI_C"},
 }
 TEST_LINKS = set(ALLOWED_LINKS) - {"nexora", "nexora_build_options", "nexora_methods_sph",
                                    "nexora_participants_sph", "nexora_lepton", "nexora_prescribed_motion",
-                                   FIXED_CSR_TARGET, "nexora_sph_benchmark", SOLVER_ERRORS_TARGET}
+                                   SOLVER_ERRORS_TARGET}
 REQUIRED_LINKS = {
     "nexora_data_schema": {"nexora_core"},
     "nexora_data": {"nexora_data_schema", "Kokkos::kokkos"},
@@ -56,8 +52,6 @@ REQUIRED_LINKS = {
     "nexora_methods_sph": ALLOWED_LINKS["nexora_methods_sph"],
     "nexora_prescribed_motion": ALLOWED_LINKS["nexora_prescribed_motion"],
     "nexora_participants_sph": ALLOWED_LINKS["nexora_participants_sph"],
-    FIXED_CSR_TARGET: ALLOWED_LINKS[FIXED_CSR_TARGET],
-    "nexora_sph_benchmark": FIXED_CSR_LINKS,
     "nexora": {"nexora_core", "nexora_simulation", "nexora_participants_reference", "Kokkos::kokkos"},
 }
 
@@ -80,7 +74,6 @@ SPECIAL_TEST_LINKS = {
     "nexora_reference_tests": {KOKKOS_TEST_MAIN, *REFERENCE_TEST_LINKS},
     "nexora_reference_resource_tests": {KOKKOS_TEST_MAIN, *REFERENCE_TEST_LINKS},
     "nexora_sph_tests": {KOKKOS_TEST_MAIN, *SPH_LEAF_LINKS, "nexora_prescribed_motion"},
-    "nexora_sph_fixed_csr_tests": {KOKKOS_TEST_MAIN, *FIXED_CSR_LINKS},
     "nexora_sph_tank_trajectory": SPH_LEAF_LINKS,
     "nexora_transport_tests": {KOKKOS_TEST_MAIN, "nexora_data"},
     "nexora_transport_receive_tests": {KOKKOS_TEST_MAIN, "nexora_data"},
@@ -124,19 +117,12 @@ SPH_PARTICIPANT_DIR = ("src", "participants", "sph")
 SOLVER_ERRORS_HEADER = Path("src/solver/SolverErrors.hpp")
 SOLVER_ERRORS_TEST = Path("tests/solver/solver_error_tests.cpp")
 SOLVER_ERRORS_HOST_DIRS = {SPH_METHOD_DIR, SPH_PARTICIPANT_DIR, ("src", "participants", "reference")}
-FIXED_CSR_DIR = Path("validation/sph/fixed_csr")
-FIXED_CSR_PARTICIPANT = FIXED_CSR_DIR / "Participant.hpp"
 SPH_CELL_GRID_TEST = Path("tests/methods/sph/cell_grid_tests.cpp")
 RESOURCE_BUDGET_HEADER = "participants/ResourceBudget.hpp"
 RESOURCE_BUDGET_CONSUMERS = {
     Path("src/participants/reference/Participant.hpp"),
-    FIXED_CSR_PARTICIPANT,
     Path(*SPH_PARTICIPANT_DIR) / "Geometry3D.hpp",
     SPH_CELL_GRID_TEST,
-}
-FIXED_CSR_CONSUMERS = {
-    "nexora_sph_fixed_csr_tests": Path("tests/methods/sph/sph_tests.cpp"),
-    "nexora_sph_benchmark": Path("benchmarks/sph/sph_benchmark.cpp"),
 }
 SPH_ADAMI_TEST = SPH_CELL_GRID_TEST.with_name("adami_wall_tests.cpp")
 SPH_ADAMI_HEADER = "methods/sph/AdamiWallPressure3D.hpp"
@@ -162,10 +148,8 @@ SPH_CONTINUITY_TEST = SPH_CELL_GRID_TEST.with_name("continuity_tests.cpp")
 SPH_TANK_FIXTURE = SPH_CELL_GRID_TEST.with_name("hydrostatic_tank_fixture.hpp")
 SPH_TANK_TRAJECTORY = SPH_CELL_GRID_TEST.with_name("hydrostatic_trajectory.cpp")
 SPH_TARGET_DIRS = {
-    FIXED_CSR_TARGET: FIXED_CSR_DIR,
     "nexora_sph_tests": SPH_CELL_GRID_TEST.parent,
     "nexora_sph_tank_trajectory": SPH_TANK_TRAJECTORY.parent,
-    **{target: source.parent for target, source in FIXED_CSR_CONSUMERS.items()},
 }
 SPH_PRESSURE_ORACLE = SPH_CELL_GRID_TEST.with_name("wcsph_oracle.hpp")
 SPH_WINDOW_TESTS = {SPH_ADAMI_TEST,
@@ -190,8 +174,7 @@ STANDALONE_TEST_SOURCES = {
     Path("tests/reference/cli_oracle.cpp"),
 }
 PRIVATE_DATA_HEADERS = {
-    "FieldIssuer.hpp": {FIXED_CSR_PARTICIPANT.with_suffix(".cpp"), DATA_PREINIT_TEST,
-                        STRUCTURE_FIXTURE, BINDING_TEST, FIELD_GROUP_TEST,
+    "FieldIssuer.hpp": {DATA_PREINIT_TEST, STRUCTURE_FIXTURE, BINDING_TEST, FIELD_GROUP_TEST,
                         TRANSPORT_TEST, RECEIVE_TEST},
     "ExternalField.hpp": {DATA_PREINIT_TEST, TRANSPORT_TEST},
     "TransportBuilder.hpp": {STRUCTURE_FIXTURE, TRANSPORT_TEST, RECEIVE_TEST},
@@ -233,7 +216,6 @@ def check_kokkos_header(relative: Path, scope: str, module: str, header: str) ->
             or (scope == "src" and module == "data")
             or (scope == "src" and relative.parts[:3] == ("src", "methods", "reference"))
             or relative.parts[:3] in {SPH_METHOD_DIR, SPH_PARTICIPANT_DIR}
-            or relative.parent == FIXED_CSR_DIR or relative in FIXED_CSR_CONSUMERS.values()
             or relative in {SPH_CELL_GRID_TEST, SPH_PRESSURE_TEST, SPH_GRID_ORACLE,
                             SPH_TANK_TRAJECTORY, *SPH_WINDOW_TESTS}
             or relative in STRUCTURE_STATE_SOURCES
@@ -313,10 +295,6 @@ def check_internal_include(relative: Path, scope: str, header: str,
         if relative in STRUCTURE_FIXTURE_CONSUMERS:
             return []
         return [f"{relative}: {header} is private to the structure test and measurement"]
-    if "fixed_csr" in parts or parts[-1] == "sph_fixture.hpp":
-        if relative.parent == FIXED_CSR_DIR or relative in FIXED_CSR_CONSUMERS.values():
-            return []
-        return [f"{relative}: {header} is private to the fixed CSR fixture, test and benchmark"]
     if (target_name == SPH_ADAMI_HEADER
             or (target is None and parts[-1] == Path(SPH_ADAMI_HEADER).name)):
         if target_name == SPH_ADAMI_HEADER and relative in SPH_ADAMI_CONSUMERS:
@@ -349,9 +327,7 @@ def check_internal_include(relative: Path, scope: str, header: str,
     if parts[-1] in PRIVATE_ENTITY_HEADERS:
         if (location[:2] == ("src", "data") or relative in STRUCTURE_STATE_SOURCES
                 or location[:3] == SPH_PARTICIPANT_DIR
-                or relative in {STRUCTURE_FIXTURE, ENTITY_TOPOLOGY_TEST}
-                or (relative in {FIXED_CSR_PARTICIPANT, FIXED_CSR_PARTICIPANT.with_suffix(".cpp")}
-                    and parts[-1] in {"CsrAdjacency.hpp", "Permutation.hpp"})):
+                or relative in {STRUCTURE_FIXTURE, ENTITY_TOPOLOGY_TEST}):
             return []
         return [f"{relative}: {header} is private to data and the approved structure boundaries"]
     if parts[-1] in PRIVATE_DATA_HEADERS:
@@ -481,8 +457,6 @@ def policy_self_test() -> list[str]:
         ("nexora_participants_reference", ALLOWED_LINKS["nexora_participants_reference"]),
         ("nexora_methods_sph", ALLOWED_LINKS["nexora_methods_sph"]),
         ("nexora_participants_sph", ALLOWED_LINKS["nexora_participants_sph"]),
-        (FIXED_CSR_TARGET, ALLOWED_LINKS[FIXED_CSR_TARGET]),
-        ("nexora_sph_benchmark", FIXED_CSR_LINKS),
         ("nexora", ["nexora_core", "nexora_simulation", "nexora_participants_reference", "Kokkos::kokkos"]),
         *SPECIAL_TEST_LINKS.items(),
     ):
@@ -506,16 +480,11 @@ def policy_self_test() -> list[str]:
         failures.append("checker self-test failed to allow the CLI's optional MPI diagnostic")
     if not check_link_policy("nexora", cli_links + ["nexora_methods_reference"]):
         failures.append("checker self-test failed to reject a direct CLI method target dependency")
-    for target in ("nexora_methods_sph", "nexora_participants_sph", FIXED_CSR_TARGET, "nexora_sph_benchmark"):
+    for target in ("nexora_methods_sph", "nexora_participants_sph"):
         if not check_link_policy("nexora", cli_links + [target]):
             failures.append(f"checker self-test failed to reject a CLI dependency on {target}")
         if not check_link_policy("nexora_core_tests", [target]):
             failures.append(f"checker self-test failed to reject an unrelated test dependency on {target}")
-    for target in ("nexora_methods_sph", "nexora_participants_sph"):
-        if not check_link_policy(target, [*REQUIRED_LINKS[target], FIXED_CSR_TARGET]):
-            failures.append(f"checker self-test failed to keep the fixed CSR fixture out of {target}")
-    if not check_link_policy("nexora_sph_benchmark", [*FIXED_CSR_LINKS, "nexora_participants_sph"]):
-        failures.append("checker self-test failed to isolate the fixed CSR benchmark from the solver")
     if check_link_policy("nexora_methods_reference", ["nexora_data", "Kokkos::kokkos"]):
         failures.append("checker self-test failed to allow reference-method dependencies")
     if not check_link_policy("nexora_methods_reference", ["nexora_data", "Kokkos::kokkos", "nexora_participant_api"]):
@@ -527,14 +496,14 @@ def policy_self_test() -> list[str]:
         for forbidden in (set(ALLOWED_LINKS) | {"GTest::gtest", GTEST_MAIN, KOKKOS_TEST_MAIN}) - deps:
             if not check_link_policy(target, [*deps, forbidden]):
                 failures.append(f"checker self-test failed to reject {forbidden} from {target}")
-    for target in ("nexora_core", "nexora", FIXED_CSR_TARGET, "nexora_sph_benchmark",
+    for target in ("nexora_core", "nexora",
                    "nexora_reference_cli_oracle", "nexora_serial_irregular_measurement"):
         for dep in ("GTest::gtest", GTEST_MAIN, KOKKOS_TEST_MAIN):
             if not check_link_policy(target, [*REQUIRED_LINKS.get(target, ()), dep]):
                 failures.append(f"checker self-test failed to keep {dep} out of {target}")
     for path in (Path("include/nexora/core/Status.hpp"), Path("src/data/Fields.cpp"),
                  REFERENCE_COMMAND_SOURCE, *STANDALONE_TEST_SOURCES,
-                 Path("tests/package/consumer/kokkos.cpp"), FIXED_CSR_CONSUMERS["nexora_sph_benchmark"]):
+                 Path("tests/package/consumer/kokkos.cpp")):
         if not check_internal_include(path, path.parts[0], "gtest/gtest.h"):
             failures.append(f"checker self-test failed to keep GoogleTest out of {path}")
     for path in (Path("tests/kokkos/gtest_main.cpp"), DATA_PREINIT_TEST, REFERENCE_TEST):
@@ -666,8 +635,7 @@ def policy_self_test() -> list[str]:
             failures.append(f"checker self-test failed to allow the SPH method in {path}")
     package_consumer = Path("tests/package/consumer/kokkos.cpp")
     for path in (sph_method, SPH_CELL_GRID_TEST, SPH_PRESSURE_TEST,
-                 REFERENCE_COMMAND_SOURCE, package_consumer, SPH_HYDROSTATIC_INITIAL_TEST,
-                 *FIXED_CSR_CONSUMERS.values()):
+                 REFERENCE_COMMAND_SOURCE, package_consumer, SPH_HYDROSTATIC_INITIAL_TEST):
         if not check_internal_include(path, path.parts[0], SPH_PARTICIPANT_HEADER):
             failures.append(f"checker self-test failed to reject the SPH participant in {path}")
     for path in SPH_ADAMI_CONSUMERS:
@@ -693,7 +661,7 @@ def policy_self_test() -> list[str]:
             failures.append(f"checker self-test misclassified {spelling} in {pressure}")
     for path in (sph_method, sph_participant, SPH_CELL_GRID_TEST, SPH_GRID_ORACLE,
                  REFERENCE_COMMAND_SOURCE, Path("include/nexora/core/Types.hpp"),
-                 package_consumer, *FIXED_CSR_CONSUMERS.values()):
+                 package_consumer):
         relative_header = "../" * len(path.parent.parts) + "src/" + SPH_ADAMI_HEADER
         for header in (SPH_ADAMI_HEADER, relative_header):
             if not check_internal_include(path, path.parts[0], header):
@@ -737,7 +705,7 @@ def policy_self_test() -> list[str]:
         if not check_internal_include(path, path.parts[0], solver_header):
             failures.append(f"checker self-test failed to keep solver errors out of {path}")
     for path in (SPH_CELL_GRID_TEST, SPH_PRESSURE_TEST, SPH_GRID_ORACLE, SPH_ADAMI_TEST,
-                 REFERENCE_COMMAND_SOURCE, package_consumer, *FIXED_CSR_CONSUMERS.values(),
+                 REFERENCE_COMMAND_SOURCE, package_consumer,
                  Path("include/nexora/core/Types.hpp")):
         for header in (SPH_MOVING_WALL_HEADER,
                        "../" * len(path.parent.parts) + "src/" + SPH_MOVING_WALL_HEADER):
@@ -750,13 +718,6 @@ def policy_self_test() -> list[str]:
         failures.append("checker self-test failed to reject private SPH grid headers in the installed consumer")
     if not check_internal_include(REFERENCE_COMMAND_SOURCE, "apps", "./methods/sph/Density3D.hpp"):
         failures.append("checker self-test failed to reject an alternate SPH method include in the CLI")
-    for header in ("fixed_csr/Density.hpp", "fixed_csr/Participant.hpp", "fixed_csr/sph_fixture.hpp"):
-        for path in (FIXED_CSR_PARTICIPANT, *FIXED_CSR_CONSUMERS.values()):
-            if check_internal_include(path, path.parts[0], header):
-                failures.append(f"checker self-test failed to allow {header} in {path}")
-        for path in (sph_method, sph_participant, SPH_CELL_GRID_TEST, REFERENCE_COMMAND_SOURCE, package_consumer):
-            if not check_internal_include(path, path.parts[0], header):
-                failures.append(f"checker self-test failed to keep {header} out of {path}")
     return failures
 
 
@@ -816,9 +777,7 @@ def check_includes() -> list[str]:
             relative = path.relative_to(ROOT)
             below_scope = path.relative_to(ROOT / scope)
             module = public_module(below_scope.parts) if scope == "include/nexora" else below_scope.parts[0]
-            if relative.parent == FIXED_CSR_DIR:
-                allowed = SOURCE_MODULE_INCLUDES["participants"]
-            elif scope in {"apps", "tests", "benchmarks", "validation"}:
+            if scope in {"apps", "tests", "benchmarks", "validation"}:
                 allowed = set(ALLOWED_INCLUDES)
             elif relative.parts[:3] == SPH_METHOD_DIR:
                 allowed = ALLOWED_INCLUDES["core"]

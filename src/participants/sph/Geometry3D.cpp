@@ -17,6 +17,7 @@ Status establish_owned_rows(const Kokkos::Serial& exec, Geometry3D& geometry,
     Kokkos::parallel_for("sph.geometry.map_owned_rows", Policy(exec, 0, n),
                          [&](std::size_t row) { rows(row) = sorted_to_input(owned_slots(row)); });
     exec.fence("sph.geometry.owned_rows_ready");
+    // Publish the reservation and immutable map only after every composed entry is ready.
     geometry.row_storage = std::move(ticket).value();
     geometry.owned_row_to_input = rows;
     return {};

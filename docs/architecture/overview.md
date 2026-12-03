@@ -1,6 +1,6 @@
 # Nexora 当前架构入口
 
-修订日期 `2026-11-27`。**这是唯一有效的架构入口。Kokkos Serial CPU 已实现参考状态生命周期、P1-04 字段访问与本地传输、P1-07 SPH 代表性切片，以及三维 WCSPH 的密度、压力、中心差分时间积分、恒定重力与 Adami 壁面。完整 Phase 1 仍开放。**
+修订日期 `2026-12-03`。**这是唯一有效的架构入口。Kokkos Serial CPU 已实现参考状态生命周期、P1-04 字段访问与本地传输，以及三维 WCSPH 的密度、压力、中心差分时间积分、恒定重力与 Adami 壁面。完整 Phase 1 仍开放。**
 
 ## 1. 决策与文档效力
 
@@ -42,15 +42,13 @@ Nexora 自有数值计算和存储统一使用 Kokkos，包括默认 CPU、可�
 
 Reference 的数值步同时发布主字段、历史、控制序列、诊断与版本。只读快照和独立传输缓冲各自持票，最后一个持有者释放后回收额度。
 
-P1-07 的 Serial 验证夹具用 Simulation 运行固定 CSR 的一维 M₄ 密度与 owned 归约。逐行输出与归约均使用配置的 `real`，共享一次遍历。夹具 participant 负责稳定 ID、字段授权、行列重排和结果发布，跨步读者持有完整快照。私有目标 `nexora_sph_fixed_csr_fixture` 仅供一维测试及显式构建的 `nexora_sph_benchmark` 使用。[夹具源码](../../validation/sph/fixed_csr/) · [SPH Serial 验证](../../validation/sph/serial.md)
-
-给定三维粒子状态可直接建立或更新 `CellGrid`，以只读 `NeighborView3D` 调用密度、压力或连续性算子。格网和版本比较按实际分配前预留受控额度。四组静水初态直接运行密度和固定壁压力算子。静水箱轨迹测试用解析剖面构造初态和核对误差，推进时按粒子的实际密度求压力。[格索引](../../validation/sph/cell-begin-serial.md) · [重构验收](../../validation/sph/sph-3d-refactor-serial.md) · [水箱验收](../../validation/sph/hydrostatic-continuity-repair.md)
+给定三维粒子状态可直接建立或更新 `CellGrid`，以只读 `NeighborView3D` 调用密度、压力或连续性算子。求解器为格网分配预留受控额度。四组静水初态直接运行密度和固定壁压力算子。静水箱轨迹用解析剖面构造初态和核对误差，推进时按粒子的实际密度求压力。[格索引](../../validation/sph/cell-begin-serial.md) · [静水初态验证](../../validation/sph/hydrostatic-initial-resolution.md) · [水箱轨迹诊断](../../validation/sph/hydrostatic-continuity-repair.md)
 
 私有 `sph::WcsphParticipant3D` 通过 `Simulation::run` 默认执行三维中心差分积分。初始化在初始几何上计算密度变化率和压力加速度。步进用已接受的导数推进粒子位置、速度和密度，更新邻域，在新几何上求步末导数并随历史一起提交。压力加速度字段只含压力项，积分时加恒定重力。首步用单步欧拉建立速度、密度历史，等步长采用中心差分；变步长以及每 39 个连续中心差分步后的重新同步采用两步 Adams–Bashforth。统一固定平滑长度 h 由 `WcsphVerletParameters::smoothing_length` 给定，格宽及支持半径为 2h。所有运动壁统一通过 `PrescribedWallTrajectory3D::motion` 提供绝对位姿与物理导数。调用方拥有壁运动；速度驱动算例由调用方以步初线速度和固定轴角速度前向欧拉形成候选位姿，SPH 只采样并变换参考粒子。步末导数与采样壁几何一同提交。未来 MBD 可经同一入口单向供数，双向载荷交换与联合恢复仍属后续任务。[运动壁时序与误差](../../validation/sph/velocity-driven-wall-serial.md)
 
 应用层私有 `app::PrescribedMotion` 提供表达式运动装配，所有模式均经同一 `motion` 回调供数。`pose` 模式直接计算平移和固定轴转角及一、二阶导数；`velocity` 模式由调用方保存初始位姿，以步初速率欧拉推进并提供端点速率与加速度。表达式通过锁定的 Lepton 主机标量解释器解析和符号求导，变量 `t` 为未取模的物理时间。该 C++ 装配尚无 CLI 或场景文件入口，不安装导出。[运动装配与验证](../../validation/sph/velocity-driven-wall-serial.md)
 
-声学 CFL 与各壁组采样限制中最小的值决定下一步上限。有限轨迹的右端点可以提交，随后可用步长为零。格网可从已接受几何重建。[WCSPH 生命周期](sph-3d-refactor-plan.md) · [积分公式与 Serial 验收](../../validation/sph/central-difference-serial.md)
+声学 CFL 与各壁组采样限制中最小的值决定下一步上限。有限轨迹的右端点可以提交，随后可用步长为零。格网可从已接受几何重建。[现行 WCSPH 契约](sph-3d-refactor-plan.md#现行单求解器契约) · [积分公式与 Serial 验收](../../validation/sph/central-difference-serial.md)
 
 CLI 的 `validate`、`plan` 和 `run` 共用版本化 Reference case 预检。`run` 装配现有 `Simulation` 与内部 Reference participant，并发布可核对的 accepted 数值摘要。 [case 格式与验证](reference-case.md)
 

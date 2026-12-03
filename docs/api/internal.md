@@ -13,11 +13,22 @@ generated C++ API reference covers installed headers and extension points.
   [do_step](@ref nexora::ParticipantIF::do_step) extension point.
 - [WcsphParticipant3D](@ref nexora::sph::WcsphParticipant3D) owns the
   [accepted state](@ref nexora::sph::WcsphState3D) and publishes its replacement
-  after a successful step. [WcsphStep3D](@ref nexora::sph::WcsphStep3D) owns
+  after a successful step. Use
+  [visit_committed_rows](@ref nexora::sph::WcsphParticipant3D::visit_committed_rows)
+  or [read_committed_wall](@ref nexora::sph::WcsphParticipant3D::read_committed_wall)
+  to inspect that state. [WcsphStep3D](@ref nexora::sph::WcsphStep3D) owns
   reusable workspace, the derived grid cache, and the configured wall groups.
+  [release_workspace](@ref nexora::sph::WcsphParticipant3D::release_workspace)
+  releases the workspace and grid cache between steps.
 - [SolidWallBoundary3D](@ref nexora::sph::SphBoundary::SolidWallBoundary3D)
-  provides access to wall reference particles and samples position, velocity
-  and acceleration through the fixed or prescribed moving wall implementation.
+  provides access to wall reference particles.
+  [PrescribedMovingWall3D](@ref nexora::sph::SphBoundary::PrescribedMovingWall3D)
+  samples the trajectory used to compute position, velocity and acceleration.
+- [PrescribedMotion](@ref nexora::app::PrescribedMotion) supplies an
+  expression-driven trajectory and owns the motion state on the application side.
+
+Follow the [three-dimensional WCSPH guide](@ref sph_maintainer) from particle
+input and neighbor traversal through the numerical stages and state publication.
 
 ## Read a class page
 

@@ -1,6 +1,6 @@
 # Nexora
 
-Nexora is a C++ foundation for high-performance multiphysics simulation. It uses Kokkos for numerical storage and execution. The current Serial CPU implementation includes field management, simulation state and time-step control, a Reference case CLI, and an internal one-dimensional SPH density calculation.
+Nexora is a C++ foundation for high-performance multiphysics simulation. It uses Kokkos for numerical storage and execution. The current Serial CPU implementation includes field management, simulation state and time-step control, a Reference case CLI, and an internal three-dimensional WCSPH solver with fixed and prescribed moving walls.
 
 ## Quick start
 
@@ -41,11 +41,31 @@ cmake --build build/api-docs --target nexora_internal_docs
 ```
 
 Open `build/api-docs/docs-internal/html/index.html` in a browser for offline use.
+Follow **Three-dimensional WCSPH** from the maintainer home page for particle
+layout, numerical stages, state publication and prescribed wall motion.
 See the [contribution guide](CONTRIBUTING.md#api-documentation) for validation.
 
 - [Build and validation](docs/architecture/build-and-validation.md)
 - [Architecture and roadmap](docs/architecture/overview.md)
-- [Serial SPH validation](validation/sph/serial.md)
+- [Three-dimensional WCSPH contracts](docs/architecture/sph-3d-refactor-plan.md#现行单求解器契约)
+- [Three-dimensional WCSPH Serial validation](validation/sph/central-difference-serial.md)
+
+### SPH theory paper
+
+The Chinese theory paper derives the three-dimensional WCSPH equations and
+connects them to the solver and Serial validation cases.
+[Read the PDF](docs/theory/wcsph.pdf) · [LaTeX source](docs/theory/wcsph.tex)
+
+From the repository root, use a local TeX Live installation with XeLaTeX,
+latexmk, CTeX, Fandol fonts, newtx, caption, TikZ, and PGFPlots.
+
+```sh
+mkdir -p build/sph-theory
+latexmk -xelatex -halt-on-error -interaction=nonstopmode \
+  -outdir=build/sph-theory docs/theory/wcsph.tex
+```
+
+Open `build/sph-theory/wcsph.pdf`.
 
 ## Contributing
 

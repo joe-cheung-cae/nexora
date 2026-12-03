@@ -20,7 +20,7 @@
 | `FieldBinding` / `TransportView` | `FieldBinding.hpp` 已提供 managed Serial typed 绑定与同步读写 lease。外部 HostSpace 数组和本地 `TransportView` 已复用这些 lease。 | **收敛到领域绑定与边界传输**。`P1-03` 保留必要字段语义及版本验证，`P1-04` 验证拷贝、借用和数据交接。具体跨 rank pack/halo 留给 P2。 |
 | `FieldDescriptor` / `FieldRegistry` | 已拆分。描述符验证语义，Registry 按 `FieldId` 保存描述符并拒绝重复 ID。`FieldStamp` 保存动态版本和有效时间，布局及内存位置由 View 表达。 [描述符](../../include/nexora/data/FieldDescriptor.hpp) [注册表](../../include/nexora/data/FieldRegistry.hpp) | **保留语义元数据和注册表职责**。拆开物理语义、版本与实际 View 布局；不从字符串或旧枚举推断真实存储。字段及状态 owner 仍是方法或参与者。`P1-03` 移除 exec 依赖；跨端口物理兼容见 `CPL-001`。 |
 | `ArrayView<T>`、`Vec`、`Tensor` | 旧 core 容器已删除。 | 数值使用 Kokkos 原生 View/Array；ID/版本、`Status`/`Result`、checked cast 和时间值保留在 core。详见 [core 数据结构](core-data-structures.md)。 |
-| `ParticipantIF`、`PortDescriptor`、`TimeConstraint`、`Simulation` | 已实现同步、单参与者生命周期。调用方持有参与者；Simulation 持有接受时钟，校验端口与时间、调用试算和提交，按已有契约尝试恢复。旧 dummy 测试保留，步骤 2 新增真实 Kokkos reference 的提交/恢复/重试/重放测试。 [接口](../../include/nexora/participant/) [实现](../../src/simulation/Simulation.cpp) [参考测试](../../tests/reference/reference_tests.cpp) | **保留并扩展已验证参考子集**。当前仅同步 Serial accepted/trial 与只读输出；完整 `P1-06` 的历史、缓存和快照预算仍开放。多参与者协调、域分解与持久化重启各自留给后续任务。 |
+| `ParticipantIF`、`PortDescriptor`、`TimeConstraint`、`Simulation` | 已实现同步、单参与者生命周期。调用方持有参与者。`Simulation::run` 按请求步长调用 `ParticipantIF::step`，每次成功后推进已接受时钟和步数，首个失败结束运行。[接口](../../include/nexora/participant/) · [实现](../../src/simulation/Simulation.cpp) · [参考测试](../../tests/reference/reference_tests.cpp) | **保留并扩展已验证参考子集**。当前仅同步 Serial accepted/trial 与只读输出；完整 `P1-06` 的历史、缓存和快照预算仍开放。多参与者协调、域分解与持久化重启各自留给后续任务。 |
 | typed operator set、`reference*`、provider 选择 | 内部 Reference State/Participant 以 Kokkos Serial 运行 x/q 公式。CLI 装配版本化 Reference case，并提供帮助、版本、构建信息和可选 MPI 诊断。 [方法](../../src/methods/reference/State.cpp) · [case 格式与验证](reference-case.md) | **保留类型化算子契约**。后续实施同源可选设备实例及代表性 SPH/FVM 阶段。 |
 
 <a id="targets"></a>
@@ -35,8 +35,7 @@
 | `data_schema`、`data` | INTERFACE `data_schema → core`；STATIC `data → data_schema, Kokkos::kokkos`。 [data CMake](../../src/data/CMakeLists.txt) | 已移除 `data → exec_api`。CPU 外部借用、本地 pack 及按稳定 ID 接收解包已实现，设备异步交接仍待实施。 |
 | `participant_api`、`simulation` | INTERFACE `participant_api → data_schema`；STATIC `simulation → participant_api`。两者均已导出。 [simulation CMake](../../src/simulation/CMakeLists.txt) | 保留生命周期边界。Kokkos 状态及算子实例放进实际方法/参与者实现。 |
 | `methods_reference`、`participants_reference` | 步骤 2 新增内部 STATIC 目标。`methods_reference → data, Kokkos::kokkos`；`participants_reference → participant_api, methods_reference, data`。不导出、不安装。 [方法 CMake](../../src/methods/reference/CMakeLists.txt) [参与者 CMake](../../src/participants/reference/CMakeLists.txt) | 只实现本次 Serial 状态闭环；其他设备、公共安装 API 和完整数据契约分别验收。 |
-| `methods_sph`、`participants_sph` | 内部三维 SPH 目标。`methods_sph → core, Kokkos::kokkos`。`participants_sph → participant_api, methods_sph, data, Kokkos::kokkos`。[方法 CMake](../../src/methods/sph/CMakeLists.txt) · [参与者 CMake](../../src/participants/sph/CMakeLists.txt) | 保留三维格索引、算子与 WCSPH 积分窗口。 |
-| `sph_fixed_csr_fixture` | 一维固定 CSR 验证目标，直接链接 `participant_api`、`data` 和 `Kokkos::kokkos`。一维测试和显式 benchmark 链接此夹具。[夹具 CMake](../../validation/sph/fixed_csr/CMakeLists.txt) | 源码归入验证目录。关闭测试时仍可显式构建 benchmark。 |
+| `methods_sph`、`participants_sph` | 内部三维 SPH 目标。`methods_sph → core, Kokkos::kokkos`。`participants_sph → participant_api, methods_sph, data, Kokkos::kokkos`。[方法 CMake](../../src/methods/sph/CMakeLists.txt) · [参与者 CMake](../../src/participants/sph/CMakeLists.txt) | 保留三维格索引、算子与 WCSPH 同步积分。 |
 | `nexora` CLI | `nexora` 直接链接 core、simulation、内部 `participants_reference` 和 Kokkos，以版本化 case 装配 Serial Reference。可选私有 `MPI::MPI_C` 用于独立探针。 [CLI CMake](../../apps/nexora/CMakeLists.txt) · [case 格式与验证](reference-case.md) | 后续设备组合按各自的实机验收与能力清单装配。 |
 | 原草案 `exec_cuda`、`reference_contract`、`reference_cpu`、`reference_cuda` | 均无 CMake 声明或实现。 | 取消 backend 专属执行目标。参考参与者与算子签名继续按职责组织，同一算子模板实例化所选 Kokkos execution space；内部目标只随实际使用者增加。 |
 | 测试和安装消费 | 旧 exec 测试与消费已删除；保留字段、生命周期、schema、simulation 与 Kokkos 安装消费测试。 | 干净安装与独立消费及现行正反例按实际执行结果记录；不以旧测试证明新路径。 |
@@ -47,7 +46,7 @@
 
 1. `P1-01a` 锁定工具链与现状，登记当前 CPU 命令与输出、包消费、依赖图和可选探针覆盖。`P1-01b` 的数学基准只约束对应数值任务。真实 SPH/DEM 的可复现基线由 `BASE-001` 继续追踪。版本、来源、许可与选项由构建策略记录。
 2. `P1-02 → P1-03` 打通所选 Kokkos 的 CPU 构建和初步包冒烟，然后迁移 typed 字段、ID 与版本契约。`P1-03 → P1-04` 验证外部 owner、借用、复制和完成交接，`P1-03 → P1-05` 接同一 typed 算子及 CPU/可选 CUDA 实例。
-3. `P1-04/05 → P1-06` 接参考参与者、accepted/trial 与恢复。`P1-07/08` 分别用批准的数值基准验证 SPH 非规则邻域与 FVM 面通量切片；两者依赖对应字段、执行和生命周期契约。完整方法和 DEM 仍在后续阶段。`P1-09` 在构建能力与参考参与者确定后完成 CLI 校验和装配。
+3. `P1-04/05 → P1-06` 接参考参与者、accepted/trial 与恢复。`P1-07/08` 分别用批准的数值基准验证三维 SPH 非规则邻域与 FVM 面通量切片；两者依赖对应字段、执行和生命周期契约。完整方法和 DEM 仍在后续阶段。`P1-09` 在构建能力与参考参与者确定后完成 CLI 校验和装配。
 4. `P1-10` 汇总候选组合的数值、生命周期与端到端性能证据，并预检依赖和包消费。最终清理与安装消费由 `P1-11` 验收。CPU 必须实际运行。可选 GPU、MPI 各以实际组合执行结果标注状态，无设备或未执行的组合保持待验收。可选 MPI 诊断通过只说明其探针路径。
 5. 本次已明确授权提前移除旧 core 容器、exec 及其旧导出。`P1-11` 最终验收仍需重新生成目标图并执行干净构建、测试和安装消费检查，且不代替完整 P1 的数值与设备验收。
 
@@ -81,7 +80,7 @@ P3、P4、P5 的单方法可以在 P1 字段契约确定后分别准备设计，
 | 历史任务 | 处置及理由 | 现行任务、前置和验收 |
 |---|---|---|
 | `ARCH-001` | **迁移**。依赖约束仍必需，白名单改用目标 Kokkos 图。 | `P1-01a` 记录基线与边界，`P1-02` 产出候选图，`P1-11` 验收 checker 的 include/target/export 正反例。 |
-| `BASE-001` | **保留**。首期小样本只验证平台结构，真实 SPH/DEM 需要独立数值和性能证据。 | `P1-01b` 和 `P1-10` 只负责首期结构夹具。真实基线落点为拟 `validation/{sph,dem}/`、`benchmarks/{sph,dem}/`，只有测试/基准叶 target，不新增产品实现。前置 `P1-01a` 及参考来源/复用权利批准。交付冻结输入、公式/物理约定/原容差、独立参考、计时边界、来源/输入哈希、可重跑命令、硬件/工具链/config manifest、原始观测与报告；接口是版本化 baseline manifest。通过条件：在记录的配置上可复跑，数值满足既有判据、计时覆盖规定边界，缺基准或缺数值审批保持开放；性能阈值没有既有依据时单独审批。供 `SPH-001`、`DEM-001`、`LEGACY-001`、`CPL-004` 使用。 |
+| `BASE-001` | **保留**。真实 SPH/DEM 需要独立数值和性能证据。 | `P1-01b` 和 `P1-10` 负责首期代表性切片的基准与验收。真实基线落点为拟 `validation/{sph,dem}/`、`benchmarks/{sph,dem}/`，只有测试/基准叶 target，不新增产品实现。前置 `P1-01a` 及参考来源/复用权利批准。交付冻结输入、公式/物理约定/原容差、独立参考、计时边界、来源/输入哈希、可重跑命令、硬件/工具链/config manifest、原始观测与报告；接口是版本化 baseline manifest。通过条件：在记录的配置上可复跑，数值满足既有判据、计时覆盖规定边界，缺基准或缺数值审批保持开放；性能阈值没有既有依据时单独审批。供 `SPH-001`、`DEM-001`、`LEGACY-001`、`CPL-004` 使用。 |
 | `BUILD-001` | **迁移**。最小 CPU 构建需显式解析必需 Kokkos。 | `P1-02` 依赖 `P1-01a`，验收离线依赖解析、候选导出与包冒烟，`P1-11` 验收最终独立消费。 |
 | `CORE-001` | **保留并迁移后续校验**。已有 core 值类型和 host 契约适用。 | 复用既有 core 测试；`P1-03` 在 `P1-02` 之后验证 ID/版本、checked cast 与共享 `TimeInterval` 的边界，保持 duration 语义。 |
 | `EXEC-001` | **取消原生实现**。Kokkos Serial 承担 CPU 存储与执行。 | `P1-03`、`P1-04`、`P1-05` 分别验证 CPU 存储、保活和完成点；旧目标、头与调用者已提前删除，`P1-11` 最终验收仍开放。 |
@@ -100,8 +99,8 @@ P3、P4、P5 的单方法可以在 P1 字段契约确定后分别准备设计，
 
 | 任务与处置 | 拟修改/新增文件与 target | 契约与精确前置 | 通过条件 |
 |---|---|---|---|
-| `SPH-001` **保留并迁移**。真实 density 阶段超出 P1 结构夹具。 | `src/methods/sph/{State,Density,Instantiations}.*`、`src/participants/sph/`、`tests/methods/sph/`、`validation/sph/`、`benchmarks/sph/`；`nexora_methods_sph`、`nexora_participants_sph`。 | 三维动态密度默认直接遍历 `SPH-002` 的格区间，读取 typed 粒子字段，按批准的公式、精度和边界写 owned trial density。前置 `BASE-001`、`P1-05`、`P1-06`、`P1-07`、`SPH-002`。 | 独立基准匹配密度和原物理约定；零/极端邻域与重排后的稳定 ID 对照通过。已启用 CPU/CUDA 分别实跑并记录含准备/归约的耗时。 |
-| `SPH-002` **保留**。三维动态 SPH 默认直接遍历 [`cellBegin` 格索引](#sph-cell-begin)。 | `src/methods/sph/neighbors/`、`tests/methods/sph/`；`nexora_methods_sph`。 | 方法持有按格重排的粒子字段、稳定 ID 与槽位双射，以及按拓扑、几何和布局版本校验的格索引。前置 `P1-03`、`P1-07`。 | 同域字段和历史随粒子重排，陈旧绑定拒绝或更新。按稳定 ID 对照独立全扫描与显式 CSR，覆盖空格、极端邻域、支持边界、ghost 和跨格移动。 |
+| `SPH-001` **保留并迁移**。三维密度阶段的完整物理与性能验收独立于 P1 代表性切片。 | `src/methods/sph/Density3D.*`、`src/participants/sph/`、`tests/methods/sph/`、`validation/sph/`；`nexora_methods_sph`、`nexora_participants_sph`。 | 三维动态密度默认直接遍历 `SPH-002` 的格区间，读取 typed 粒子字段，按批准的公式、精度和边界写 owned trial density。前置 `BASE-001`、`P1-05`、`P1-06`、`P1-07`、`SPH-002`。 | 独立基准匹配密度和原物理约定；零/极端邻域与重排后的稳定 ID 对照通过。已启用 CPU/CUDA 分别实跑并记录含准备/归约的耗时。 |
+| `SPH-002` **保留**。三维动态 SPH 默认直接遍历 [`cellBegin` 格索引](#sph-cell-begin)。 | `src/methods/sph/neighbors/`、`tests/methods/sph/`；`nexora_methods_sph`。 | 方法持有按格重排的粒子字段、稳定 ID 与槽位双射，以及按拓扑、几何和布局版本校验的格索引。前置 `P1-03`。现有三维格网回归也用于 `P1-07` 的 Serial 验证。 | 同域字段和历史随粒子重排，陈旧绑定拒绝或更新。按稳定 ID 对照独立全扫描与显式 CSR，覆盖空格、极端邻域、支持边界、ghost 和跨格移动。 |
 | `DEM-001` **保留并迁移**。稳定 contact key 和 history 是恢复输入。 | `src/methods/dem/contacts/`、`src/participants/dem/`、`tests/methods/dem/`、`validation/dem/`；`nexora_methods_dem`、`nexora_participants_dem`。 | 以稳定实体对及已批准的接触标识绑定唯一 owner，typed View 保存 accepted/trial history；交付首例所需的受限接触/积分阶段。前置 `BASE-001`、`P1-03`、`P1-05`、`P1-06`。 | 接触/脱离、重排、失败回滚和重放保留正确历史，拒绝重复接触。选定力学小例对照已批准 DEM 基线；跨 rank 迁移另验 `MPI-003`。 |
 | `CPL-001` **保留**。端口物理兼容须在读写前确定。 | `src/coupling/ports/`、`tests/coupling/ports/`；`nexora_coupling`。 | 以 `PortDescriptor`、`FieldDescriptor` 和快照 stamp 检查方向、单位、frame、association、measure 与有效时间。前置 `P1-03`、`P1-04`、`P1-06`。 | 兼容端口可签发所需交换；错误语义在提交或修改目标状态之前明确拒绝。 |
 | `CPL-002` **保留并迁移**。映射关系与计算基础无关，实现改用 typed Kokkos 数据。 | `src/coupling/mapping/`、`tests/coupling/mapping/`；`nexora_coupling`。 | 按下述[现行映射定义](#p2-mapping-contract)绑定 `H` 与共轭 `Hᵀ` 的源/目标稳定 ID、权重和版本键；空间映射与载荷方向保持已批准物理约定。前置 `CPL-001`、`P1-05`。 | 常量、线性、合力/矩及离散功检查分别与独立 oracle 对照；陈旧映射或失配拒绝。 |
@@ -117,17 +116,17 @@ P3、P4、P5 的单方法可以在 P1 字段契约确定后分别准备设计，
 <a id="sph-cell-begin"></a>
 #### SPH-002 三维动态邻域、密度与 WCSPH 压力
 
-**静态几何与算子。** `CellGrid` 按稳定 ID 检查更新后的粒子状态，格归属、成员与 ownership 相同就复用 `cellBegin`，任一变化即重建。`prepare_geometry_3d` 管理几何版本和预算。三维 M₄ 密度直接按当前格表上的坐标判距与累加。压力算子接收 `WcsphParameters{reference_density, sound_speed, gamma}` 和当前几何的 owned 密度，计算 Tait 表压及对称压力加速度。参与受力的普通 ghost 从完整本地支撑域重算同阶段密度。静态验证按 owned ID 对照独立显式 CSR。[格索引与验证](../../validation/sph/cell-begin-serial.md) · [压力公式与 ghost 输入约定](../../validation/sph/wcsph-pressure-serial.md)
+**静态几何与算子。** `CellGrid` 按稳定 ID 检查更新后的粒子状态，格归属、成员与 ownership 相同就复用 `cellBegin`，任一变化即重建。密度和压力算子读取当前格网的 `NeighborView3D`。三维 M₄ 密度按当前坐标判距与累加。压力算子接收 `TaitEos` 和同一几何的 owned 密度，计算表压及对称压力加速度。参与受力的普通 ghost 从完整本地支撑域重算同阶段密度。静态验证按 owned ID 对照独立显式 CSR。[格索引与验证](../../validation/sph/cell-begin-serial.md) · [压力公式与 ghost 输入约定](../../validation/sph/wcsph-pressure-serial.md)
 
-**Serial 同步积分。** `sph::WcsphParticipant3D` 使用各 owned 粒子的初始字段、速度、密度和 CFL 安全系数。算例平滑长度 `h` 固定，默认 1 m。格宽和核支持半径均为 `2h`，核值和核梯度分别按 `h⁻³`、`h⁻⁴` 缩放，声学 CFL 随 `h` 缩放。每步从已接受加速度出发，半步更新速度并移动粒子，在更新后的格表用预测速度再求一次密度变化率。两端变化率校正流体密度后重算压力加速度，再完成速度更新和下一步 CFL 估计。成功时发布完整几何、字段和下一步步长上限，再推进时钟。失败时释放步内工作并结束运行，保留已接受的数值和时钟。[WCSPH 当前生命周期](sph-3d-refactor-plan.md)
+**Serial 同步积分。** `Simulation::run` 推进内部 `sph::WcsphParticipant3D`。初始化显式提供各 owned 粒子的速度和密度。每步更新位置和格网，推进速度和密度，并将步末导数、积分历史及下一步上限一并提交。`Simulation` 随后推进时钟和步数。失败时保留上一已接受状态与时钟。[现行 WCSPH 契约](sph-3d-refactor-plan.md#现行单求解器契约) · [积分公式](../../validation/sph/central-difference-serial.md#时间离散与启动)
 
-积分模式还可接收恒定重力与单独的固定壁粒子集。壁源随流体进入同一邻域索引，每次力评估从当前流体外推壁压，再反解 Tait 壁密度。积分和字段发布只遍历流体行。静水箱壁层统一取 ceil(2h/壁粒距)，完整包覆实体壁与底角，顶部对大气开放。现行推进需要显式物理密度，几何初态的核求和另作诊断。三档算例均保持物理质量，用推进后的压力、速度和穿墙检验静水平衡。[修复与实测](../../validation/sph/hydrostatic-continuity-repair.md) 原来的两种质量分布与轨迹对照属于历史实验。[现行初态验收](../../validation/sph/hydrostatic-initial-resolution.md) · [历史 Adami 固定壁实验](../../validation/sph/adami-hydrostatic-serial.md)
+积分可使用恒定重力和 Adami 固定壁。静水初态验证直接调用密度和压力算子。水箱轨迹使用显式初速与初始密度，记录推进后的压力、速度和穿墙事件。[初态验证](../../validation/sph/hydrostatic-initial-resolution.md) · [水箱轨迹诊断](../../validation/sph/hydrostatic-continuity-repair.md)
 
 1. **按格组织数据。** 用 Kokkos 按 `(cell, 稳定粒子 ID)` 排序，将位置各分量和质量等热字段按同一置换写成 SoA，并保留 owned 目标到粒子槽位的映射。同域字段、归属标记及积分历史须按稳定 ID 对齐。`cellBegin` 含格数加一项，末尾哨兵等于源粒子数。格 `c` 的连续槽位为 `[cellBegin[c], cellBegin[c+1])`，空格两端相等，下一格的起点兼作本格的 `cellEnd`。
 2. **在密度核内直接遍历。** 固定支持半径 `R`、格宽为 `R`、x 为最快变化的格编号时，三维内部目标周围最多 27 格。沿每个合法的 `(y,z)` 合并相邻 x 格，非周期边界先裁剪，每行最多扫描 9 个连续区间。对当前阶段坐标现场检查支持域并累加，只写 owned 目标的试算密度。ghost 可作只读源。以粒子身份识别自身，自身项只加一次，同位置的不同 ID 仍分别参与筛选。
 3. **跨阶段检查有效性。** 压力与相互作用阶段可复用仍有效的格索引，并读取该阶段的坐标和物理字段。积分更新位置后检查格归属，粒子仍在原格时可复用区间并重新判距，越格时更新置换、相关字段和格边界。成员、ghost 集合、布局或网格参数变化时须重新校验绑定。步内重排与索引更新随几何一起发布，索引按 accepted 版本复用或重建。
 
-显式 CSR 保留作三维回归对照，也是固定几何下高复用压力计算的候选优化。一维验证夹具继续按原行列顺序、闭支持域（含零权重边）、自身单计和原容差核对固定 CSR、逐 ID 密度及 owned 和。[P1-07 一维冻结算例](../../validation/baselines/sph-density-1d-v1.md) · [夹具源码](../../validation/sph/fixed_csr/)
+显式 CSR 保留作三维回归对照，也是固定几何下高复用压力计算的候选优化。[三维邻域 oracle](../../tests/methods/sph/cell_grid_oracle.hpp)
 
 **CPU 选型依据。** 独立的 Kokkos 5.2.2 实验于 `2026-11-19T15:42:18+08:00` 至 `2026-11-19T15:47:42+08:00` 在 Apple M2 Pro 上运行。下表取 OpenMP 8 线程、FP64、固定几何的三维密度核，含 262,144 个粒子、229,376 个 owned 目标及 3,895,709 条非自身有向边。三种方法的六种启动顺序各重复三次。累计耗时从格索引与字段重排开始，包含可选建表，至最后一遍密度核完成。各列为 18 轮中位数，峰值 RSS 按单方法独立进程测量。
 

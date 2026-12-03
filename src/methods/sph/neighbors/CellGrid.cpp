@@ -1,5 +1,8 @@
 #include "CellGrid.hpp"
 
+/// @file
+/// Validate, sort and reuse dense cell snapshots for local SPH stencils.
+
 #include <Kokkos_Sort.hpp>
 #include <algorithm>
 #include <cmath>
@@ -13,13 +16,13 @@ namespace {
 using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
 using Slots = CellGrid::Indices::non_const_type;
 
+/// Scratch key that orders sources by dense cell and stable ID before gathering.
 struct SortEntry {
-    std::size_t cell;
-    std::uint64_t id;
-    LocalIndex input;
+    std::size_t cell;  ///< Flattened cell index in the new bounds.
+    std::uint64_t id;  ///< Stable particle ID and tie-breaker within the cell.
+    LocalIndex input;  ///< Input row to gather into the resulting sorted slot.
 };
-// Reserve the full group before any of its Views is created. Multiple shapes in one
-// group (IDs, owned rows and cell offsets) share one lifetime.
+/// Reserve a group's aggregate bytes before any allocation, checking byte-count overflow.
 Result<CellGrid::Ticket> reserve_group(
     const CellGrid::AdmitStorage& admit, CellGrid::StorageGroup group,
     std::initializer_list<std::pair<std::size_t, std::size_t>> arrays) {
@@ -32,6 +35,7 @@ Result<CellGrid::Ticket> reserve_group(
     return admit ? admit(group, bytes) : Result<CellGrid::Ticket>{CellGrid::Ticket{}};
 }
 
+/// Writable staging columns for a candidate snapshot. A position-only refresh can reuse mass.
 template <bool CaptureMass = true>
 struct PackedValues {
     decltype(ParticleFields3D::position)::non_const_type position;
@@ -104,8 +108,6 @@ std::size_t CellGrid::cell_of(const ParticleFields3D& fields, std::size_t i) con
     return bin[0] + query_.shape_[0] * (bin[1] + query_.shape_[1] * bin[2]);
 }
 
-// The new bounding box matches the old one. External updates establish membership
-// by ID; position-only updates retain the old sorted slots by contract.
 template <bool PositionsOnly>
 Result<bool> CellGrid::try_reuse(const Kokkos::Serial& exec, const ParticleFields3D& input,
                                  const CellGrid& old, const AdmitStorage& admit) {

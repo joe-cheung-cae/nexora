@@ -10,8 +10,10 @@
 namespace nexora::sph {
 namespace {
 
+/// Sized Serial range for owned rows and source slots.
 using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
 
+/// Test whether two nonempty view storage spans intersect, including strided padding.
 template <class A, class B>
 bool overlaps(const A& a, const B& b) {
     if (!a.data() || !b.data() || !a.span() || !b.span())
@@ -20,6 +22,8 @@ bool overlaps(const A& a, const B& b) {
     return before(a.data(), b.data() + b.span()) && before(b.data(), a.data() + a.span());
 }
 
+/// Store a finite Tait pressure and its force coefficient. Force accumulation checks the outcome
+/// of coefficient arithmetic when the source participates in a pair.
 bool prepare_source(const TaitEos& eos, real rho, real& pressure, real& coefficient) {
     const real value = eos.pressure(rho);
     if (!Kokkos::isfinite(value))
@@ -29,6 +33,7 @@ bool prepare_source(const TaitEos& eos, real rho, real& pressure, real& coeffici
     return true;
 }
 
+/// Recover a contributing ghost's Tait coefficient from a local M4 mass summation.
 std::optional<real> ghost_source_coefficient(const NeighborView3D& grid, LocalIndex slot,
                                              const TaitEos& eos) {
     const real density = density_at_slot_3d(grid, slot);
@@ -40,6 +45,8 @@ std::optional<real> ghost_source_coefficient(const NeighborView3D& grid, LocalIn
     return coefficient;
 }
 
+/// Accumulate the symmetric pair force with displacement from center to neighbor.
+/// Invoke `prepare` only for a pair with nonzero separation inside the M4 support.
 template <class Prepare>
 std::array<real, 3> acceleration_at_row(
     const NeighborView3D& grid, std::size_t row,
@@ -64,6 +71,9 @@ std::array<real, 3> acceleration_at_row(
     return a;
 }
 
+/// First evaluate all owned pressures so Adami reconstruction can read a complete fluid stencil.
+/// Standalone callers can alias wall input with acceleration output and require a separate ghost
+/// pass. The participant supplies independent wall motion and can cache samples in the force loop.
 template <bool from_step, bool check_density = !from_step, class WallAcceleration>
 Status evaluate(const Kokkos::Serial& exec, const NeighborView3D& grid, const TaitEos& eos,
                 const Values::const_type& density, const Values& pressure,

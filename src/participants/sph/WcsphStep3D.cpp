@@ -584,6 +584,7 @@ Status WcsphStep3D::try_step(const TimeInterval& interval, const WcsphState3D& c
             evaluate_pressure_acceleration(candidate, *end_grid, bind, end_wall_motion);
             set_next_step(candidate, largest_speed_squared);
             candidate.history.density_rate = current.density_rate;
+            // The remaining history transfer and publication use nonthrowing ownership moves.
             committed_grid_ = std::move(end_grid);
             return {};
         }

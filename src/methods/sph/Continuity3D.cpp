@@ -4,8 +4,10 @@
 
 namespace nexora::sph {
 namespace {
+/// Sized Serial range for the owned-row continuity reduction.
 using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
 
+/// Gather a Cartesian velocity by value from the specified row of a fluid or wall field.
 std::array<real, 3> read_components(const Velocity3D::const_type& velocity, std::size_t row) {
     return {velocity(row, 0), velocity(row, 1), velocity(row, 2)};
 }

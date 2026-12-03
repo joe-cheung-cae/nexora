@@ -1,6 +1,6 @@
 # WCSPH 三维压力算子的 Serial 验证
 
-单进程 Kokkos Serial 上，静态构型测试按格网的 owned 行数分配输出，将只读邻域和密度输出传给 `evaluate_density_3d`。纯流体压力测试调用生产步进使用的 `evaluate_step_pressure_3d`，普通 ghost 构型调用支持本地支撑域重构的 `evaluate_pressure_3d`。两者均用有限正的参考密度、声速和指数建立 Tait 状态方程。实际 WCSPH 推进使用显式初态密度和随后由连续性方程校正的密度。[压力接口](../../src/methods/sph/Pressure3D.hpp) · [格索引](cell-begin-serial.md) · [Velocity Verlet](wcsph-verlet-serial.md)
+单进程 Kokkos Serial 上，静态构型测试按格网的 owned 行数分配输出，将只读邻域和密度输出传给 `evaluate_density_3d`。纯流体压力测试调用生产步进使用的 `evaluate_step_pressure_3d`，普通 ghost 构型调用支持本地支撑域重构的 `evaluate_pressure_3d`。两者均用有限正的参考密度、声速和指数建立 Tait 状态方程。实际 WCSPH 推进使用显式初态密度，并按连续性方程推进密度。[压力接口](../../src/methods/sph/Pressure3D.hpp) · [格索引](cell-begin-serial.md) · [现行时间积分](central-difference-serial.md)
 
 ## 由密度到压力加速度
 
@@ -33,38 +33,15 @@
 | 修改 ownership、成员和输入顺序 | 新旧构型的 owned 行分别按各自的稳定 ID 与 CSR 核对。 |
 | 两个质量不等的粒子 | 正压相斥、负压相吸，力方向符合解析解，质量加权加速度之和在舍入误差内为零。 |
 | 远端源、重合、支撑边界、孤立及空目标 | 改变间接源质量只经 ghost 改变目标压力加速度；重合、边界和孤立情形的加速度为零；空输入和纯 ghost 均产生零个 owned 行。 |
-| 参考密度 | 检查零表压及参考密度两侧相邻 double 值的压差。 |
+| 参考密度 | 检查零表压及参考密度两侧相邻 `real` 值的压差。 |
 
-积分路径另核对成功发布、数值及预算拒绝后已提交字段和时间的保留。[积分窗口回归](../../tests/methods/sph/verlet_window_tests.cpp)
-
-## 历史外供窗口实测
-
-以下数据记录原外供窗口通过压力算子时的执行情况。
-
-`2026-11-20T08:49:53+08:00` 至 `2026-11-20T08:51:00+08:00`，在 Apple M2 Pro、macOS 27.2.1 arm64（26B131）运行。工具链为 AppleClang 21.0.0.21000401、C++20、CMake 4.4.3、Ninja 1.13.2、Kokkos 5.2.2 Serial、GoogleTest 1.17.0。四个独立目录均完成禁网检查、配置、构建、依赖检查、常规测试和迁移安装包验证，退出码均为 0，零跳过。
-
-| 配置 | WCSPH 回归（计入常规 CTest） | 常规 CTest | 安装包测试 | 包内消费者 |
-|---|---:|---:|---:|---:|
-| Debug float、Release float（各组） | 10/10 | 109/109 | 1/1 | 3/3 |
-| Debug double、Release double（各组） | 10/10 | 110/110 | 1/1 | 3/3 |
-
-在 `2026-11-20T08:50:44+08:00` 用 Kokkos Tools 复跑 Release double 的三轴跨格用例。初始建表一次，同格移动刷新一次且复用格表，跨格试算和回滚后的跨格重试各建表一次。四个阶段各执行一次 owned 密度、owned 状态方程、ghost 标记、ghost 密度与状态方程、压力加速度。持有试算读者时观测到密度、压力和加速度各复制一次。
-
-源码基于 `1cb423fa17c4a1ec357e7319c466d58be28fa264` 加本次工作树。JUnit、安装包及依赖日志、`window-trace.log`、`source-sha256.txt` 保存在本机 `results/wcsph-pressure-20261120T084700/final/`。源码与验证输入摘要清单的 SHA-256 为 `2d70a2e7a2d3c12246eaa3f08a1f8b8e5ba5fabbd7236b9f29e803908c35a868`。本轮覆盖单进程 Serial 压力窗口。自由液面等真实算例、时间积分、MPI 与其他执行空间另行验收。
+积分路径另核对成功发布、数值及预算拒绝后已提交字段和时间的保留。[积分回归](../../tests/methods/sph/verlet_window_tests.cpp)
 
 ## 复跑
 
-从仓库根目录使用本地供应的 Kokkos 和 GoogleTest 运行完整矩阵。将 `run` 设为尚未使用的目录名。[离线依赖与工具链](../../docs/architecture/build-and-validation.md)
+使用已配置的 Kokkos Serial 测试构建。构建配置见[水箱诊断](hydrostatic-continuity-repair.md#复跑)。
 
 ```sh
-run=wcsph-pressure-rerun
-for config in Debug Release; do
-  python3 tools/validate_serial.py --cc /usr/bin/cc --cxx /usr/bin/c++ \
-    --config "$config" verify \
-    --prefix ".cache/dependencies/gtest-validation/kokkos-$config" \
-    --gtest-prefix ".cache/dependencies/gtest-validation/gtest-$config" \
-    --work-dir "build/$run" --logs "results/$run/$config" \
-    --jobs 4 --precisions float double --require-network-blocked || exit 1
-done
-ctest --test-dir "build/$run/release-double" --no-tests=error -R 'SphWcsphOperators[.]' --output-on-failure
+cmake --build "$build" --target nexora_sph_tests
+ctest --test-dir "$build" --no-tests=error -R 'SphWcsphOperators[.]' --output-on-failure
 ```

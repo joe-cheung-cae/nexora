@@ -251,7 +251,8 @@ def check_docs(build, precision):
                 f"{build}: missing generated header in the API index: {header}")
     for name in compounds:
         require(not name.startswith(("nexora::sph::", "nexora::reference::"))
-                and name not in {"nexora::sph", "nexora::reference"},
+                and name not in {"nexora::sph", "nexora::reference", "nexora::app::PrescribedMotion",
+                                 "nexora::app::MotionConfig", "PrescribedMotion.hpp", "sph_maintainer"},
                 f"{build}: internal implementation in the public API index: {name}")
     for name in index.findall(".//name"):
         require(not re.search(r"(?:^|::)detail(?:::|$)|\bFieldIssuer\b", name.text or ""),
@@ -368,6 +369,44 @@ def check_collaboration(page, definition, compounds, origin, usage, *, bases=(),
                             edge_labels={name: member for member, name in usage.items()})
 
 
+def check_sph_guide(docs, index, home):
+    guide_id = "sph_maintainer"
+    entries = {entry.get("refid"): entry for entry in index.findall("compound")}
+    require(guide_id in entries and entries[guide_id].get("kind") == "page",
+            f"{docs}: missing WCSPH guide from the XML index")
+    guide = Page(docs / "html" / f"{guide_id}.html")
+    require(guide.path.name in home.links, f"{home.path}: missing link to the WCSPH guide")
+    sections = ("sph_particle_storage", "sph_spatial_operators", "sph_step_publication", "sph_prescribed_walls")
+    for section in sections:
+        require(section in guide.anchors and f"#{section}" in guide.links,
+                f"{guide.path}: missing table-of-contents target {section}")
+    require_phrases(guide.text, ("neighbor-minus-center displacement", "39 consecutive centered steps",
+                                "preceding level's read leases", "closed right endpoint"), guide.path)
+
+    definition = ET.parse(docs / "xml" / f"{guide_id}.xml").find("compounddef")
+    references = {ref.get("refid"): ref for ref in definition.findall("detaileddescription//ref")}
+    targets = {}
+    for refid, ref in references.items():
+        page_id, anchor = refid.rsplit("_1", 1) if ref.get("kindref") == "member" else (refid, None)
+        entry = entries.get(page_id)
+        require(entry is not None, f"{guide.path}: missing indexed target {refid}")
+        if page_id not in targets:
+            targets[page_id] = (Page(docs / "html" / f"{page_id}.html"),
+                                ET.parse(docs / "xml" / f"{page_id}.xml").find("compounddef"))
+        page, target = targets[page_id]
+        href = page.path.name
+        if anchor:
+            require(any(member.get("refid") == refid for member in entry.findall("member")),
+                    f"{guide.path}: missing indexed member {refid}")
+            require(anchor in page.anchors, f"{page.path}: missing member anchor {anchor}")
+            target = target.find(f"sectiondef/memberdef[@id='{refid}']")
+            href += f"#{anchor}"
+        require(href in guide.links, f"{guide.path}: missing rendered link to {href}")
+        require(target is not None and description(target, (), href),
+                f"{guide.path}: missing documentation at {href}")
+    return {"page": str(guide.path), "sections": sections, "documented_targets": len(references)}
+
+
 def check_internal_docs(build):
     docs = build / "docs-internal"
     index = ET.parse(docs / "xml/index.xml").getroot()
@@ -410,6 +449,27 @@ def check_internal_docs(build):
 
     wcsph_page = pages[wcsph]
     require(wcsph_page.path.name in home.links, f"{home.path}: missing link to {wcsph}")
+    for name, phrases in {
+        "visit_committed_rows": ("by value", "visit blocks stepping", "execution_failure"),
+        "read_committed_wall": ("Stable ID", "invalid_argument", "invalid_state"),
+        "release_workspace": ("preserving accepted state", "rebuild the grid"),
+    }.items():
+        method = next((item for item in definitions[wcsph].findall("sectiondef/memberdef")
+                       if item.findtext("name") == name and item.get("kind") == "function"), None)
+        require(method is not None, f"{build}: missing {wcsph}::{name}")
+        anchor = method.get("id").rsplit("_1", 1)[1]
+        require(anchor in wcsph_page.anchors and f"{wcsph_page.path.name}#{anchor}" in home.links,
+                f"{home.path}: missing link to {wcsph}::{name}")
+        description(method, phrases, f"{wcsph}::{name}")
+        require_phrases(wcsph_page.text, phrases, wcsph_page.path)
+
+    motion = "nexora::app::PrescribedMotion"
+    motion_id = compounds.get(motion)
+    require(motion_id, f"{build}: missing internal class {motion}")
+    motion_page = Page(docs / "html" / f"{motion_id}.html")
+    require(motion_page.path.name in home.links, f"{home.path}: missing link to {motion}")
+    require_phrases(motion_page.text, ("outlive every copy of the trajectory",), motion_page.path)
+
     require("#pri-attribs" in wcsph_page.links and "Private Attributes" in wcsph_page.text,
             f"{wcsph_page.path}: missing Private Attributes section link")
     private_fields = definitions[wcsph].findall("sectiondef[@kind='private-attrib']/memberdef[@kind='variable']")
@@ -451,7 +511,8 @@ def check_internal_docs(build):
             and "Collaboration diagram" not in leaf.text and UML_LEGEND_LINK not in leaf.links,
             f"{leaf.path}: leaf class has an empty collaboration section")
     return {"index": str(home.path), "inheritance_images": inheritance_images, "private_attribute_count": len(xml_anchors),
-            "private_attributes": member_types, "collaboration": collaboration, "leaf": str(leaf.path)}
+            "private_attributes": member_types, "collaboration": collaboration, "leaf": str(leaf.path),
+            "sph_guide": check_sph_guide(docs, index, home)}
 
 
 def check_bad_docs(work, log, doxygen, generated_config):

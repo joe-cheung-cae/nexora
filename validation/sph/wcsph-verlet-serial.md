@@ -1,6 +1,8 @@
-# 三维 WCSPH 的 Velocity Verlet 与 CFL 验证
+# 三维 WCSPH 的 Velocity Verlet 与 CFL 验证（历史记录）
 
-Kokkos Serial 的三维参与者接收全 owned 流体的位置、质量、稳定 ID、归属、初始速度和显式初始密度。速度和密度按流体输入行排列。初始化后，调用方可释放或改写这些缓冲。每个算例指定统一的三维 M₄ 平滑长度 `h`（默认 1 m），支撑半径为 `2h`，边界非周期。Tait 表压与对称压力加速度使用本阶段流体密度。算例可另供恒定重力与 Adami 固定壁。[参与者接口](../../src/participants/sph/WcsphParticipant3D.hpp) · [压力公式](wcsph-pressure-serial.md)
+本文保留切换到中心差分前的 Velocity Verlet 算法和实测记录。可在历史修订 `449bda7` 查看切换前的最后一个实现。[历史步进源码](https://github.com/joe-cheung-cae/nexora/blob/449bda78b8e85d700a9a8e7698de1052281067da/src/participants/sph/WcsphStep3D.cpp) · [现行 WCSPH 契约](../../docs/architecture/sph-3d-refactor-plan.md#现行单求解器契约) · [现行积分公式](central-difference-serial.md#时间离散与启动)
+
+Kokkos Serial 的三维参与者接收全 owned 流体的位置、质量、稳定 ID、归属、初始速度和显式初始密度。速度和密度按流体输入行排列。初始化后，调用方可释放或改写这些缓冲。每个算例指定统一的三维 M₄ 平滑长度 `h`（默认 1 m），支撑半径为 `2h`，边界非周期。Tait 表压与对称压力加速度使用本阶段流体密度。算例可另供恒定重力与 Adami 固定壁。[历史参与者接口](https://github.com/joe-cheung-cae/nexora/blob/449bda78b8e85d700a9a8e7698de1052281067da/src/participants/sph/WcsphParticipant3D.hpp) · [压力公式](wcsph-pressure-serial.md)
 
 ## 调用
 
@@ -90,9 +92,9 @@ Release float 另行回放了 24³ 静水箱的 2,404 个时间步。与本次�
 
 本机 `results/wcsph-verlet-20261120T095800/` 保存四组 JUnit、`trajectory-errors.xml`、安装包日志、`window-trace.log` 与源码清单。源码基于 `1cb423fa17c4a1ec357e7319c466d58be28fa264` 加工作树，`source-sha256.txt` 的 SHA-256 为 `093350396be5c81a4e9f47fa6328ef9257119b38d3218c1b53440ff0c7f9c6e6`。本轮证据覆盖单进程、全 owned、固定光滑长度的纯压力推进；ghost 积分、MPI、设备执行空间和真实流体基准仍需独立验证。
 
-## 复跑当前连续性积分
+## 复跑历史 Velocity Verlet 积分
 
-从仓库根目录运行，使用已供应的本地依赖，每次选择新的构建目录和结果目录。[离线验证工具链](../../docs/architecture/build-and-validation.md)
+从历史修订 `449bda7` 的检出目录运行，使用已供应的本地依赖，每次选择新的构建目录和结果目录。当前分支的复跑命令见[中心差分验证](central-difference-serial.md#执行环境与复验)。[离线验证工具链](../../docs/architecture/build-and-validation.md)
 
 ```sh
 run=wcsph-verlet-rerun

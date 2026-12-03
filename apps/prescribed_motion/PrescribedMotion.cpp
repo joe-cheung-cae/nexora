@@ -28,17 +28,20 @@ real wall_value(double value) {
     return static_cast<real>(value);
 }
 
+// Keep physical expression time separate from the group clock used by SPH sampling.
 struct Sample {
     double elapsed{}, physical_time{};
     wall::RigidWallMotion3D motion{};
 };
 
+// Pose mode needs two derivatives. Velocity mode needs only the rate derivative.
 struct Component {
     Lepton::ParsedExpression value, first;
     std::optional<Lepton::ParsedExpression> second;
 };
 }  // namespace
 
+/// Owns parsed expressions and the accepted and prepared endpoint samples.
 struct PrescribedMotion::Impl {
     MotionMode mode;
     std::array<Component, 4> components;
@@ -61,6 +64,7 @@ struct PrescribedMotion::Impl {
                 const auto& previous = accepted.motion;
                 const real start = i == 3 ? previous.angle : previous.translation[i];
                 const real rate = i == 3 ? previous.angular_speed : previous.velocity[i];
+                // Integrate from accepted rates, so replacing a trial never compounds its pose.
                 position = wall_value(std::fma(static_cast<real>(dt), rate, start));
                 velocity = value;
                 acceleration = first;
@@ -124,6 +128,7 @@ wall::PrescribedWallTrajectory3D PrescribedMotion::trajectory(double sample_step
     result.sample_step_limit = sample_step_limit;
     result.motion = [this](wall::WallTrajectoryTime3D time,
                            double) -> Result<wall::RigidWallMotion3D> {
+        // SPH may resample either endpoint. Expression evaluation belongs to prepare().
         if (time.elapsed == impl_->accepted.elapsed)
             return impl_->accepted.motion;
         if (impl_->trial && time.elapsed == impl_->trial->elapsed)
