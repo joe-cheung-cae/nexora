@@ -118,9 +118,9 @@ P3、P4、P5 的单方法可以在 P1 字段契约确定后分别准备设计，
 
 **静态几何与算子。** `CellGrid` 按稳定 ID 检查更新后的粒子状态，格归属、成员与 ownership 相同就复用 `cellBegin`，任一变化即重建。密度和压力算子读取当前格网的 `NeighborView3D`。三维 M₄ 密度按当前坐标判距与累加。压力算子接收 `TaitEos` 和同一几何的 owned 密度，计算表压及对称压力加速度。参与受力的普通 ghost 从完整本地支撑域重算同阶段密度。静态验证按 owned ID 对照独立显式 CSR。[格索引与验证](../../validation/sph/cell-begin-serial.md) · [压力公式与 ghost 输入约定](../../validation/sph/wcsph-pressure-serial.md)
 
-**Serial 同步积分。** `Simulation::run` 推进内部 `sph::WcsphParticipant3D`。初始化显式提供各 owned 粒子的速度和密度。算例平滑长度 `h` 固定，默认 1 m。格宽和核支持半径均为 `2h`，核值和核梯度分别按 `h⁻³`、`h⁻⁴` 缩放，声学 CFL 随 `h` 缩放。每步从已接受状态推进位置并更新格网。速度和密度首步用前向 Euler，等步长用中心差分，变步长或连续 39 个中心差分步后用两步 Adams–Bashforth（AB2）。在步末几何上计算新的密度变化率、压力加速度和步长上限，与几何、字段及积分历史一并提交。`Simulation` 随后推进时钟和步数。失败时保留上一已接受状态与时钟。[现行 WCSPH 契约](sph-3d-refactor-plan.md#现行单求解器契约) · [积分公式](../../validation/sph/central-difference-serial.md#时间离散与启动) · [历史 Velocity Verlet 验证](../../validation/sph/wcsph-verlet-serial.md)
+**Serial 同步积分。** `Simulation::run` 推进内部 `sph::WcsphParticipant3D`。初始化显式提供各 owned 粒子的速度和密度。每步更新位置和格网，推进速度和密度，并将步末导数、积分历史及下一步上限一并提交。`Simulation` 随后推进时钟和步数。失败时保留上一已接受状态与时钟。[现行 WCSPH 契约](sph-3d-refactor-plan.md#现行单求解器契约) · [积分公式](../../validation/sph/central-difference-serial.md#时间离散与启动)
 
-积分模式还可接收恒定重力与单独的固定壁粒子集。壁源随流体进入同一邻域索引，每次力评估从当前流体外推壁压，再反解 Tait 壁密度。积分和字段发布只遍历流体行。静水箱壁层统一取 ceil(2h/壁粒距)，完整包覆实体壁与底角，顶部对大气开放。现行推进需要显式物理密度，几何初态的核求和另作诊断。三档算例均保持物理质量，用推进后的压力、速度和穿墙检验静水平衡。[修复与实测](../../validation/sph/hydrostatic-continuity-repair.md) 原来的两种质量分布与轨迹对照属于历史实验。[现行初态验收](../../validation/sph/hydrostatic-initial-resolution.md) · [历史 Adami 固定壁实验](../../validation/sph/adami-hydrostatic-serial.md)
+积分可使用恒定重力和 Adami 固定壁。静水初态验证直接调用密度和压力算子。水箱轨迹使用显式初速与初始密度，记录推进后的压力、速度和穿墙事件。[初态验证](../../validation/sph/hydrostatic-initial-resolution.md) · [水箱轨迹诊断](../../validation/sph/hydrostatic-continuity-repair.md)
 
 1. **按格组织数据。** 用 Kokkos 按 `(cell, 稳定粒子 ID)` 排序，将位置各分量和质量等热字段按同一置换写成 SoA，并保留 owned 目标到粒子槽位的映射。同域字段、归属标记及积分历史须按稳定 ID 对齐。`cellBegin` 含格数加一项，末尾哨兵等于源粒子数。格 `c` 的连续槽位为 `[cellBegin[c], cellBegin[c+1])`，空格两端相等，下一格的起点兼作本格的 `cellEnd`。
 2. **在密度核内直接遍历。** 固定支持半径 `R`、格宽为 `R`、x 为最快变化的格编号时，三维内部目标周围最多 27 格。沿每个合法的 `(y,z)` 合并相邻 x 格，非周期边界先裁剪，每行最多扫描 9 个连续区间。对当前阶段坐标现场检查支持域并累加，只写 owned 目标的试算密度。ghost 可作只读源。以粒子身份识别自身，自身项只加一次，同位置的不同 ID 仍分别参与筛选。
