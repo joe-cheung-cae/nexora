@@ -48,6 +48,23 @@ See the [contribution guide](CONTRIBUTING.md#api-documentation) for validation.
 - [Three-dimensional WCSPH contracts](docs/architecture/sph-3d-refactor-plan.md#现行单求解器契约)
 - [Three-dimensional WCSPH Serial validation](validation/sph/central-difference-serial.md)
 
+### SPH theory paper
+
+The Chinese theory paper derives the three-dimensional WCSPH equations and
+connects them to the solver and Serial validation cases.
+[Read the PDF](docs/theory/wcsph.pdf) · [LaTeX source](docs/theory/wcsph.tex)
+
+From the repository root, use a local TeX Live installation with XeLaTeX,
+latexmk, CTeX, Fandol fonts, newtx, caption, TikZ, and PGFPlots.
+
+```sh
+mkdir -p build/sph-theory
+latexmk -xelatex -halt-on-error -interaction=nonstopmode \
+  -outdir=build/sph-theory docs/theory/wcsph.tex
+```
+
+Open `build/sph-theory/wcsph.pdf`.
+
 ## Contributing
 
 See the [contribution guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md). Use [GitHub Issues](https://github.com/joe-cheung-cae/nexora/issues) for bugs and feature requests. See the [security policy](SECURITY.md) to report a vulnerability privately.

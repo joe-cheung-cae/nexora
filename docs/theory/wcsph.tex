@@ -1,0 +1,679 @@
+% !TeX program = xelatex
+\documentclass[UTF8,a4paper,zihao=-4,fontset=none]{ctexart}
+\newcommand{\papertitle}{Nexora 三维 WCSPH 的数值离散与验证}
+
+\defaultCJKfontfeatures{}
+\setCJKmainfont[
+  Extension=.otf,
+  BoldFont=FandolSong-Bold,ItalicFont=FandolKai-Regular
+]{FandolSong-Regular}
+\setCJKsansfont[
+  Extension=.otf,BoldFont=FandolHei-Bold
+]{FandolHei-Regular}
+\setCJKmonofont[Extension=.otf]{FandolFang-Regular}
+
+\usepackage[top=24mm,bottom=24mm,left=24mm,right=24mm]{geometry}
+\usepackage{amsmath}
+\usepackage{newtxtext,newtxmath}
+\usepackage{booktabs,tabularx}
+\usepackage[font=small,labelfont=bf,labelsep=quad]{caption}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{hyperref}
+
+\definecolor{inkblue}{HTML}{17476A}
+\definecolor{inkteal}{HTML}{146C63}
+\hypersetup{
+  colorlinks=true,linkcolor=inkblue,citecolor=inkblue,urlcolor=inkblue,
+  bookmarksdepth=2,
+  pdftitle={\papertitle},
+  pdfsubject={空间离散、固壁、时间推进与数值验证}
+}
+\ctexset{
+  section={format=\large\bfseries\rmfamily,beforeskip=2.8ex,afterskip=1.3ex},
+  subsection={format=\normalsize\bfseries\rmfamily,beforeskip=2ex,afterskip=.8ex}
+}
+\linespread{1.18}
+\numberwithin{equation}{section}
+\setlength{\emergencystretch}{1em}
+
+\begin{document}
+\pagestyle{plain}
+\begin{center}
+  {\fontsize{23pt}{30pt}\selectfont\bfseries \papertitle\par}
+\end{center}
+
+\begin{quotation}
+\small
+\noindent\textbf{摘要}\quad
+本文推导 Nexora 三维单相弱可压缩光滑粒子流体动力学（WCSPH）的离散方程。
+空间离散采用固定平滑长度的 M$_4$ 核、Tait 状态方程和对称压力力，
+通过 Adami 壁压处理固定壁及规定运动壁。时间推进采用中心差分，
+并以两步 Adams--Bashforth 处理变步长与历史再同步。
+在单进程 Kokkos Serial 上，将离散算子和时间推进结果与独立参考对照。
+在 $6^3$ 开顶静水箱算例中，终点箱内压力均方根误差为 $272.24\,\mathrm{Pa}$，
+实体面向外穿越事件为零。
+
+\smallskip
+\noindent\textbf{关键词}\quad
+弱可压缩 SPH，核近似，Adami 壁压，中心差分，静水验证
+\end{quotation}
+
+\section{连续模型与物理量}\label{sec:model}
+
+\subsection{质量与动量守恒}
+
+位置为 $\boldsymbol{x}$、速度为 $\boldsymbol{v}$ 的流体质点随流体运动。
+物质导数 $\mathrm{D}/\mathrm{D}t=\partial_t+\boldsymbol{v}\cdot\nabla$
+表示沿该质点轨迹测得的变化率。质量守恒要求流体微团的质量
+$\rho\,\mathrm{d}V$ 保持不变。用
+$\mathrm{D}(\mathrm{d}V)/\mathrm{D}t=(\nabla\cdot\boldsymbol{v})\,\mathrm{d}V$
+代入即可得到密度方程。动量方程中，单位质量受压力梯度和重力作用。
+\begin{equation}
+  \frac{\mathrm{d}\boldsymbol{x}}{\mathrm{d}t}=\boldsymbol{v},
+  \qquad
+  \frac{\mathrm{D}\rho}{\mathrm{D}t}=-\rho\,\nabla\cdot\boldsymbol{v},
+  \qquad
+  \frac{\mathrm{D}\boldsymbol{v}}{\mathrm{D}t}
+     =-\frac{\nabla p}{\rho}+\boldsymbol{g}.
+  \label{eq:continuum}
+\end{equation}
+
+后文以 $i$ 表示目标流体粒子，$j$ 表示源粒子，$b$ 表示壁粒子，
+$n$ 表示已接受的时间层。流体粒子的质量 $m_i$ 在推进中固定。
+速度和密度作为粒子的状态量随时间更新。
+表~\ref{tab:symbols} 给出反复使用的物理量。
+
+\begin{table}[htbp]
+\centering
+\caption{主要物理量与单位}
+\label{tab:symbols}
+\begin{tabular}{@{}lll@{}}
+\toprule
+符号 & 含义 & SI 单位 \\
+\midrule
+$\boldsymbol{x}_i,\boldsymbol{r}_{ij}$ & 位置、位移 $\boldsymbol{x}_i-\boldsymbol{x}_j$ & $\mathrm{m}$ \\
+$h,\Delta x$ & 平滑长度、算例粒距 & $\mathrm{m}$ \\
+$m_i,\rho_i$ & 粒子质量、密度 & $\mathrm{kg}$，$\mathrm{kg\,m^{-3}}$ \\
+$\boldsymbol{v}_i,c_0$ & 流体速度、参考声速 & $\mathrm{m\,s^{-1}}$ \\
+$p_i,\rho_0,\gamma$ & 表压、参考密度、Tait 指数 & $\mathrm{Pa}$，$\mathrm{kg\,m^{-3}}$，无量纲 \\
+$\boldsymbol{a}_i^p,\boldsymbol{g}$ & 压力加速度、重力加速度 & $\mathrm{m\,s^{-2}}$ \\
+$D_i,\Delta t_n$ & 密度变化率、当前请求步长 & $\mathrm{kg\,m^{-3}\,s^{-1}}$，$\mathrm{s}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{弱可压缩近似与 Tait 闭合}
+
+压力以幂律 $p=K\rho^\gamma+p_{\mathrm{off}}$ 闭合。
+令 $p(\rho_0)=0$，并以参考状态的斜率
+$\left.\mathrm{d}p/\mathrm{d}\rho\right|_{\rho_0}=c_0^2$ 定标，
+得到 Tait 型表压关系 \cite{becker2007}
+\begin{equation}
+  B=\frac{\rho_0 c_0^2}{\gamma},\qquad
+  p(\rho)=B\left[\left(\frac{\rho}{\rho_0}\right)^\gamma-1\right],
+  \qquad \rho,\rho_0,c_0,\gamma>0.
+  \label{eq:tait}
+\end{equation}
+其局部声速平方为 $\mathrm{d}p/\mathrm{d}\rho
+=c_0^2(\rho/\rho_0)^{\gamma-1}$。
+当 $\delta=(\rho-\rho_0)/\rho_0$ 很小时，
+$p=\rho_0c_0^2\delta+O(\rho_0c_0^2\delta^2)$。
+若流动引起的压差量级为 $\rho_0 U^2$，则相对密度变化的量级为
+$(U/c_0)^2$。因此较大的 $c_0$ 有助于约束密度变化，同时缩短
+式~\eqref{eq:cfl} 的声学步长。重力显著时还需考虑静水压差，
+其相对密度尺度为 $gH/c_0^2$，见第~\ref{sec:verification}~节。
+
+正密度分支的逆关系为
+\begin{equation}
+  \rho(p)=\rho_0\left(1+\frac{p}{B}\right)^{1/\gamma},
+  \qquad p>-B.
+  \label{eq:tait-inverse}
+\end{equation}
+流体密度低于 $\rho_0$ 时，式~\eqref{eq:tait} 给出负表压，
+当前实现保留该符号。在 $\rho_0$ 附近，以
+$\operatorname{expm1}\bigl(\gamma\operatorname{log1p}(\delta)\bigr)$
+求幂函数与 $1$ 的差可保留微小压差。逆关系也用
+$\operatorname{log1p}(p/B)$ 计算对数。远离参考态时，正向求值直接取
+$\log(\rho/\rho_0)$，再用 $\operatorname{expm1}$ 求值。
+
+\section{SPH 空间离散}\label{sec:space}
+
+\subsection{从核积分到粒子求积}
+
+以归一化、径向对称的核函数 $W(r,h)$ 近似点值。用粒子体积
+$V_j=m_j/\rho_j$ 对积分求积，记 $W_{ij}=W(\lVert\boldsymbol{r}_{ij}\rVert,h)$，
+则光滑场 $f$ 的近似为 \cite{price2012}
+\begin{equation}
+  f_h(\boldsymbol{x}_i)
+    =\int_{\Omega} f(\boldsymbol{x}')\,
+       W(\lVert\boldsymbol{x}_i-\boldsymbol{x}'\rVert,h)\,\mathrm{d}^3x'
+    \ \simeq\ \sum_j V_j f_j W_{ij}.
+  \label{eq:interpolation}
+\end{equation}
+粒子位置和源值固定时，对核求导给出
+$\nabla f_h(\boldsymbol{x}_i)\simeq\sum_j V_j f_j\nabla_i W_{ij}$，
+其中 $\nabla_i$ 是对核的目标位置求导。核值和核梯度的量纲分别为
+$\mathrm{m^{-3}}$ 和 $\mathrm{m^{-4}}$。
+
+当支撑球完整落在光滑区域内时，在 $\boldsymbol{x}_i$ 展开 $f$。
+常数项由核归一化保留，线性项由径向对称性相消，剩余的二阶矩随
+$h^2$ 缩放，给出 $O(h^2)$ 的连续核平滑误差。粒子求积还要求
+$\sum_j V_jW_{ij}$ 接近 $1$，并要求离散一阶矩和梯度矩正确再现线性场。
+在相似规则格点上固定 $\Delta x/h$ 细化时，无量纲邻域结构可以保持不变，
+这些离散矩因而未必继续逼近连续积分。靠近开顶水箱自由面时，连续支撑球
+本身也会被截断。第~\ref{sec:verification}~节分别量化这两类误差。
+
+\subsection{三维 M\texorpdfstring{$_4$}{4} 核的归一化与梯度}
+
+取无量纲距离 $q=r/h$。对于三次样条 M$_4$ 核，
+令 $W(r,h)=h^{-3}w(q)$，其中
+\begin{equation}
+  w(q)=\frac{1}{\pi}
+    \begin{cases}
+      1-\dfrac{3}{2}q^2+\dfrac{3}{4}q^3, & 0\le q<1,\\[2pt]
+      \dfrac{1}{4}(2-q)^3, & 1\le q<2,\\[2pt]
+      0, & q\ge 2 .
+    \end{cases}
+  \label{eq:kernel}
+\end{equation}
+归一化系数来自三维球坐标的径向积分。设括号内的分段多项式为
+$\varphi(q)=\pi w(q)$。将 $r=hq$ 代入体积元，得
+\begin{equation}
+  4\pi\int_0^{2h}r^2W(r,h)\,\mathrm{d}r
+  =4\int_0^2 q^2\varphi(q)\,\mathrm{d}q
+  =4\left(\frac{19}{120}+\frac{11}{120}\right)=1.
+  \label{eq:kernel-normalization}
+\end{equation}
+两项分别来自 $q\in[0,1]$ 和 $q\in[1,2]$。
+式~\eqref{eq:kernel} 的值及一、二阶导数在 $q=1$、$q=2$ 处接续。
+其一阶导数为
+\begin{equation}
+  w'(q)=\frac{1}{\pi}
+    \begin{cases}
+      -3q+\dfrac{9}{4}q^2, & 0\le q<1,\\[2pt]
+      -\dfrac{3}{4}(2-q)^2, & 1\le q<2,\\[2pt]
+      0, & q\ge 2 .
+    \end{cases}
+  \label{eq:kernel-derivative}
+\end{equation}
+由 $\nabla_i q_{ij}=\boldsymbol{r}_{ij}/(q_{ij}h^2)$
+可得核梯度
+\begin{equation}
+  \nabla_i W_{ij}
+  =\frac{w'(q_{ij})}{q_{ij}h^5}\,\boldsymbol{r}_{ij},
+  \qquad 0<q_{ij}<2.
+  \label{eq:kernel-gradient}
+\end{equation}
+在重合点 $q_{ij}=0$ 处，比例 $w'(q_{ij})/q_{ij}$ 具有有限极限，
+梯度由对称性取零。在 $q_{ij}\ge2$ 处梯度也为零。
+代码使用 $\boldsymbol{x}_j-\boldsymbol{x}_i$ 和 $-w'(q)/q$，
+两次反号给出式~\eqref{eq:kernel-gradient}。
+交换粒子下标时，径向系数保持相同，向量梯度反号。
+图~\ref{fig:m4-kernel} 给出权重与径向导数随距离的变化。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=.79\linewidth,height=58mm,
+  xmin=0,xmax=2.13,ymin=-.37,ymax=.37,
+  xtick={0,.5,1,1.5,2},ytick={-.3,-.2,-.1,0,.1,.2,.3},
+  xlabel={$q=r/h$},grid=major,grid style={black!13},
+  tick label style={font=\small},label style={font=\small},
+  legend style={font=\small,draw=none,fill=white,at={(.98,.97)},anchor=north east}
+]
+\addplot[inkblue,thick,domain=0:2.13,samples=125]
+  {x<1 ? (1-1.5*x^2+0.75*x^3)/pi : (x<2 ? 0.25*(2-x)^3/pi : 0)};
+\addlegendentry{$w(q)$}
+\addplot[inkteal,thick,dashed,domain=0:2.13,samples=125]
+  {x<1 ? (-3*x+2.25*x^2)/pi : (x<2 ? -0.75*(2-x)^2/pi : 0)};
+\addlegendentry{$w'(q)$}
+\end{axis}
+\end{tikzpicture}
+\caption{无量纲三维 M$_4$ 核及径向导数。二者在支撑边界 $q=2$ 归零。}
+\label{fig:m4-kernel}
+\end{figure}
+
+\subsection{格网候选与算子支撑}
+
+算例内 $h$ 对所有粒子固定，格宽取 $\ell=2h$。在精确算术下，
+各坐标按 $\lfloor x_\alpha/\ell\rfloor$ 入格。
+若两粒子间距小于 $\ell$，各轴的格号至多相差一，故目标格及
+相邻格的最多 $3^3$ 个格子覆盖整个支撑。格内粒子连续排列，用
+\texttt{cellBegin} 的相邻条目确定各格的粒子区间。
+
+邻域查询先排除目标自身，再以平方距离 $d^2\le (2h)^2$ 保留几何候选。
+算子用 $q=\sqrt{d^2}/h$ 计算权重。有限精度下，平方半径判据与
+归一化距离判据在截止处可能给出不同结果，因此压力和连续性在
+$0<q<2$ 时才累加梯度项。密度求和另外计入自身一次，异 ID 的重合源也保留
+$W(0,h)$。跨格重排只改变存放顺序，稳定粒子 ID 将各时间层对应到同一粒子。
+
+\section{密度与压力的半离散方程}\label{sec:operators}
+
+\subsection{密度求和与连续性方程}
+
+令式~\eqref{eq:interpolation} 中 $f=\rho$，粒子体积与密度相消，
+得到核求和密度
+\begin{equation}
+  \rho_i^\Sigma=\sum_j m_j W_{ij}.
+  \label{eq:density-sum}
+\end{equation}
+它包含自身项 $m_i/(\pi h^3)$。对随粒子运动的式~\eqref{eq:density-sum}
+求时间导数。固定 $m_j$ 和 $h$，且位置和速度满足
+$\dot{\boldsymbol{x}}_j=\boldsymbol{v}_j$ 时，
+$\mathrm{d}W_{ij}/\mathrm{d}t
+=(\boldsymbol{v}_i-\boldsymbol{v}_j)\cdot\nabla_i W_{ij}$。
+从而得到连续性算子的离散形式
+\begin{equation}
+  \dot{\rho}_i=D_i
+    =\sum_j m_j(\boldsymbol{v}_i-\boldsymbol{v}_j)\cdot\nabla_i W_{ij}.
+  \label{eq:continuity-sph}
+\end{equation}
+流体粒子接近时，径向相对速度为负，$w'(q)$ 也为负，二者给出正的
+密度变化贡献。周围粒子速度都与目标相等时，$D_i=0$。
+
+推进从调用方显式给出的 $\rho_i(t_0)>0$ 出发，然后积分
+式~\eqref{eq:continuity-sph}。在连续时间和上述运动学条件下，
+$\rho_i-\rho_i^\Sigma$ 保留初始偏差。离散推进中，时间积分误差和
+外部给定的离散壁运动都可能影响这个关系。
+独立核求和算子用于静态场诊断，也用于独立压力算子在具备完整本地支撑时
+重构普通 ghost 源的密度。当前求解器的流体粒子都由本进程推进，
+壁粒子只作为邻域求和的源。
+
+\subsection{对称压力离散与粒子对守恒}
+
+先用乘积法则改写单位质量的压力梯度。
+\[
+  \frac{\nabla p}{\rho}
+    =\nabla\left(\frac{p}{\rho}\right)
+      +\frac{p}{\rho^2}\nabla\rho .
+\]
+对第一项用式~\eqref{eq:interpolation} 的核梯度求和。
+第二项在目标处取 $p_i/\rho_i^2$，
+并用 $\sum_j m_j\nabla_i W_{ij}$ 近似核重构密度的空间梯度。
+代入式~\eqref{eq:continuum} 得到固定 $h$ 的对称压力加速度 \cite{price2012}
+\begin{equation}
+  \boldsymbol{a}_i^p
+    =-\sum_j m_j\left(\frac{p_i}{\rho_i^2}+\frac{p_j}{\rho_j^2}\right)
+               \nabla_i W_{ij},
+  \qquad
+  \dot{\boldsymbol{v}}_i=\boldsymbol{A}_i=\boldsymbol{a}_i^p+\boldsymbol{g}.
+  \label{eq:pressure-sph}
+\end{equation}
+其中流体压力由式~\eqref{eq:tait} 计算，壁源压力和密度由第~\ref{sec:walls}~节
+给出。压力加速度字段 \path{pressure_acceleration} 保存 $\boldsymbol{a}_i^p$。
+积分使用总加速度 $\boldsymbol{A}_i$。
+
+对两个互为邻居的流体粒子，记
+$Q_{ij}=p_i/\rho_i^2+p_j/\rho_j^2$。
+乘以目标粒子质量，得粒子 $j$ 对粒子 $i$ 的力
+$\boldsymbol{F}_{i\leftarrow j}=-m_i m_j Q_{ij}\nabla_i W_{ij}$。
+因 $Q_{ij}=Q_{ji}$，$\nabla_j W_{ji}=-\nabla_i W_{ij}$，
+在精确算术下 $\boldsymbol{F}_{i\leftarrow j}+\boldsymbol{F}_{j\leftarrow i}=0$。
+这对力沿连心线，合力矩也为零。它说明内部压力作用的半离散守恒结构。
+实际回归以舍入容差检查力的抵消。重力和规定壁面可改变流体系统动量。
+
+\subsection{不等质量粒子对的手算对照}
+
+取压力测试中的一组输入。令 $h=1$，$m_1=1$、$m_2=2$，
+$\boldsymbol{x}_1=\boldsymbol{0}$、$\boldsymbol{x}_2=\boldsymbol{e}_x$。
+独立算子用式~\eqref{eq:density-sum} 得到
+$\rho_1=1.5/\pi$、$\rho_2=2.25/\pi$。在 $q=1$ 处，
+$\nabla_1 W_{12}=3\boldsymbol{e}_x/(4\pi)$。
+故沿 $x$ 轴两个加速度分别为
+\begin{equation}
+  a_{1x}^p=-\frac{3Q_{12}}{2\pi},\qquad
+  a_{2x}^p=\frac{3Q_{12}}{4\pi},\qquad
+  m_1a_{1x}^p+m_2a_{2x}^p=0.
+  \label{eq:pair-check}
+\end{equation}
+其余两个方向的压力加速度为零。测试取 $c_0=2$、$\gamma=3$，
+分别以 $\rho_0=1/8$ 和 $2$ 令两粒子表压同为正和同为负，
+核对排斥、吸引两种方向及力的抵消。
+
+\section{固定壁与规定运动壁}\label{sec:walls}
+
+壁面由具有给定质量和参考位置的壁粒子表示。它们进入流体的邻域求和。固定壁的粒子速度和加速度均为零。对规定运动壁，同一时刻的壁位置决定核权重及核梯度，壁速度进入式~\eqref{eq:continuity-sph}，壁加速度决定压力外推所用的有效体加速度。
+
+\subsection{由局部力平衡外推壁压}
+
+记壁粒子为 $b$，邻近流体粒子为 $j$。由压力梯度和重力决定的单位质量加速度为 $-\nabla p/\rho+\boldsymbol{g}$。Adami 等人的壁压条件\cite{adami2012}以近壁流体在壁处随壁加速的局部力平衡为依据。令该处流体加速度近似为 $\boldsymbol{a}_b$，便得到
+\[
+  \frac{\nabla p}{\rho}\simeq\boldsymbol{g}-\boldsymbol{a}_b.
+\]
+用流体粒子 $j$ 的密度近似从 $\boldsymbol{x}_j$ 到 $\boldsymbol{x}_b$ 的局部密度，在这段位移上作一阶压力外推，得到对壁压的单粒子估计
+\[
+  p_{b\mid j}=p_j+\rho_j(\boldsymbol{g}-\boldsymbol{a}_b)
+                    \cdot\boldsymbol{r}_{bj},
+  \qquad \boldsymbol{r}_{bj}=\boldsymbol{x}_b-\boldsymbol{x}_j.
+\]
+例如，固定底壁位于流体粒子下方时，重力与 $\boldsymbol{r}_{bj}$ 的点积为正，对应向下增大的静水压力。
+
+令 $\mathcal{F}_b$ 为壁粒子 $b$ 核支撑内的流体粒子集合，$W_{bj}=W(\lVert\boldsymbol{r}_{bj}\rVert,h)$。对各估计作归一化的核加权平均，得
+\begin{equation}
+  p_b=\frac{\displaystyle\sum_{j\in\mathcal{F}_b} W_{bj}
+      \bigl[p_j+\rho_j(\boldsymbol{g}-\boldsymbol{a}_b)\cdot\boldsymbol{r}_{bj}\bigr]}
+      {\displaystyle\sum_{j\in\mathcal{F}_b} W_{bj}}.
+  \label{eq:wall-pressure}
+\end{equation}
+权重为 $W_{bj}$，共同因子 $h^{-3}$ 在分子和分母中约去。外推只对具有非零压力梯度贡献的壁源求值。此时至少有一个流体邻居满足 $0<\lVert\boldsymbol{r}_{bj}\rVert<2h$，因而在精确算术下归一化分母为正。
+一旦计算该壁压，核权重求和也包含与壁粒子重合的流体源。
+
+利用式~\eqref{eq:tait-inverse}由 $p_b$ 反解壁粒子密度，即 $\rho_b=\rho_0(1+p_b/B)^{1/\gamma}$，其中 $B=\rho_0c_0^2/\gamma$。正密度分支要求 $p_b>-B$。反解得到非正或非有限密度时，试算失败。在式~\eqref{eq:pressure-sph}中，以 $p_b/\rho_b^2$ 作为壁源的压力系数，并使用壁粒子的给定质量 $m_b$。壁粒子的 $\rho_b$ 由各求值时间层的流体状态和壁加速度确定。由式~\eqref{eq:continuity-sph}计算流体密度变化率时，壁邻居直接使用物理速度 $\boldsymbol{v}_b$。当前壁面离散覆盖上述压力和运动学作用。黏性无滑移需要额外的离散项，穿墙也须在算例验证中单独检查。
+
+\subsection{由整组位姿求壁粒子运动}
+
+设一组壁粒子的参考转动中心为 $\boldsymbol{c}$，固定单位转轴为 $\boldsymbol{e}$。调用方给出平移 $\boldsymbol{d}(t)$、转角 $\theta(t)$ 以及对应的一阶和二阶物理时间导数。记壁粒子 $b$ 的参考位置为 $\boldsymbol{x}_b^{\mathrm{ref}}$，参考力臂为 $\boldsymbol{s}_b^{\mathrm{ref}}=\boldsymbol{x}_b^{\mathrm{ref}}-\boldsymbol{c}$。Rodrigues 公式给出旋转后的力臂
+\[
+  \boldsymbol{s}_b(t)=\boldsymbol{s}_b^{\mathrm{ref}}
+    +\sin\theta\,\boldsymbol{e}\times\boldsymbol{s}_b^{\mathrm{ref}}
+    +(1-\cos\theta)\,\boldsymbol{e}\times
+          (\boldsymbol{e}\times\boldsymbol{s}_b^{\mathrm{ref}}).
+\]
+令 $\boldsymbol{\omega}=\dot\theta\,\boldsymbol{e}$、$\boldsymbol{\alpha}=\ddot\theta\,\boldsymbol{e}$。固定轴条件给出 $\dot{\boldsymbol{s}}_b=\boldsymbol{\omega}\times\boldsymbol{s}_b$。再次求导得到角加速度项与向心项，因此
+\begin{equation}
+  \begin{aligned}
+    \boldsymbol{x}_b &= \boldsymbol{c}+\boldsymbol{d}+\boldsymbol{s}_b, \\
+    \boldsymbol{v}_b &= \dot{\boldsymbol{d}}+\boldsymbol{\omega}\times\boldsymbol{s}_b, \\
+    \boldsymbol{a}_b &= \ddot{\boldsymbol{d}}+\boldsymbol{\alpha}\times\boldsymbol{s}_b
+                     +\boldsymbol{\omega}\times(\boldsymbol{\omega}\times\boldsymbol{s}_b).
+  \end{aligned}
+  \label{eq:wall-motion}
+\end{equation}
+整组粒子共享平移与旋转。由任意两个粒子的位置作差可知，平移消去，旋转保持粒子间距。
+
+求解器在初始化时采样各非空运动组。试算通过各组的时间域检查后，再于候选步端点各采样一次。组内各粒子取同一份样本，计算适用于各自参考位置的位置和所需导数。由位姿定义的轨迹可直接提供各阶导数。已有速度驱动算例由调用方以步初速率前向 Euler 积分平移和转角，同时提供步末的速度和加速度。此时位姿另有时间离散误差。生产接口从调用方单向取得运动。双向交换算例中的壁动力学与反力反馈由测试驱动组织。
+
+\section{时间离散与步长}\label{sec:time}
+
+以 $t_n$ 表示已接受的时间，$\Delta t_n$ 表示本步从 $t_n$ 推进至 $t_{n+1}$ 的请求时长，$\Delta t_{n-1}$ 表示前一步的请求时长。时间积分直接采用请求时长，以避免从舍入后的绝对时刻相减时引入额外误差。对粒子 $i$ 记总加速度为 $\boldsymbol{A}_i=\boldsymbol{a}_i^{p}+\boldsymbol{g}$。计算速度和密度时，用 $y$ 统一表示任意一个速度分量或粒子密度，并以 $f$ 表示相应的总加速度分量或密度变化率 $D_i$。$y_n$ 和 $f_n$ 始终取自同一稳定粒子 ID 的已接受状态。
+
+\subsection{位置更新与首步启动}
+
+将 $\dot{\boldsymbol{x}}_i=\boldsymbol{v}_i$ 在 $t_n$ 展开至二阶，保留步初速度和步初总加速度。每一步均使用同一位置公式
+\begin{equation}
+  \boldsymbol{x}_{i,n+1}=\boldsymbol{x}_{i,n}
+    +\Delta t_n\left(\boldsymbol{v}_{i,n}
+           +\frac{\Delta t_n}{2}\boldsymbol{A}_{i,n}\right).
+  \label{eq:position-step}
+\end{equation}
+光滑轨迹下，舍去的局部项为 $O(\Delta t_n^3)$。对于恒定总加速度，式~\eqref{eq:position-step}给出相应的抛物线位移。
+
+初始化在 $t_0$ 的流体和壁几何上计算 $D_i$ 和 $\boldsymbol{a}_i^{p}$。由于只有一个已接受时间层，速度和密度首步以前向 Euler 启动
+\begin{equation}
+  y_1=y_0+\Delta t_0 f_0.
+  \label{eq:time-euler}
+\end{equation}
+若 $f$ 光滑，这次启动的局部误差为 $O(\Delta t_0^2)$，为后续两步公式提供第二个时间层。
+
+\subsection{等步长中心差分与变步长 Adams--Bashforth}
+
+在 $\Delta t_n=\Delta t_{n-1}$ 时，$t_n$ 位于区间 $[t_{n-1},t_{n+1}]$ 的中点。由微分方程 $\dot y=f$ 得
+\[
+  y(t_{n+1})-y(t_{n-1})=\int_{t_{n-1}}^{t_{n+1}}f(t)\,\mathrm{d}t.
+\]
+以中点公式近似该积分，得到 DualSPHysics 等步长中心更新所用的形式\cite{dualsphysics-formulation}
+\begin{equation}
+  y_{n+1}=y_{n-1}+2\Delta t_n f_n.
+  \label{eq:time-centered}
+\end{equation}
+对于光滑 $f$，两步更新的局部余项为 $O(\Delta t_n^3)$。中心差分由相隔两层的旧值推进。当 $f$ 恒为零时，奇数层和偶数层各自保留原值，于是两个时间层之间的误差可以持续存在。
+
+Nexora 在步长改变时，以及已连续完成 39 个中心差分步时，采用变步长两步 Adams--Bashforth 公式。由 $f_{n-1}$ 和 $f_n$ 线性外推
+\[
+   \widehat f(t_n+s)=f_n+\frac{s}{\Delta t_{n-1}}(f_n-f_{n-1}),
+   \qquad 0\le s\le \Delta t_n.
+\]
+从当前值 $y_n$ 出发，将外推积分至本步端点。
+\begin{equation}
+  \begin{aligned}
+  y_{n+1}
+    &=y_n+\Delta t_n f_n+\frac{\Delta t_n^2}{2\Delta t_{n-1}}(f_n-f_{n-1}) \\
+    &=y_n+\Delta t_n\left[\left(1+\frac{\lambda_n}{2}\right)f_n
+                         -\frac{\lambda_n}{2}f_{n-1}\right],
+    \qquad \lambda_n=\frac{\Delta t_n}{\Delta t_{n-1}}.
+  \end{aligned}
+  \label{eq:time-ab2}
+\end{equation}
+若 $f$ 二阶可微，线性外推的误差由 $s(s+\Delta t_{n-1})f''/2$ 控制。积分后，局部误差的界含有因子 $\Delta t_n^3/6+\Delta t_n^2\Delta t_{n-1}/4$。对恒定重力，速度的导数差中重力项抵消。
+
+式~\eqref{eq:time-ab2}从当前值推进，因此将最近两个时间层重新关联起来。若最近两个导数均为零，下一层与当前层相等。按首步为第 1 步计，恒步长序列的第 41、81、121 步使用 AB2，以后每隔 40 步再同步。变步长的 AB2 步同样重置中心差分计数。步长是否相等按原请求时长判定。局部误差分析要求导数具有所用的光滑性。一般情形下，$\lambda_n$ 增大会放大导数差的贡献，声学 CFL 约束单步时长，步长比对稳定性的影响仍需结合问题及步长序列分析。
+
+\subsection{端点求值与历史提交}
+
+已接受的 $D_{i,n}$ 和 $\boldsymbol{a}_{i,n}^{p}$ 包含 $t_n$ 的壁面作用。试算先采样 $t_{n+1}$ 的壁运动并推进流体位置，用两者的端点坐标建立或更新邻域。速度与密度使用已接受的当前值、导数及所需的上一层历史，在新几何的流体粒子行上形成端点值。随后由端点速度、壁速度和核梯度求 $D_{i,n+1}$。端点密度经式~\eqref{eq:tait}给出流体压力，结合端点壁加速度按式~\eqref{eq:wall-pressure}求壁压，再求 $\boldsymbol{a}_{i,n+1}^{p}$。这两个端点导数供下一步使用（图~\ref{fig:step}）。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  node distance=3.6mm,
+  stage box/.style={draw=inkblue!55,fill=inkblue!4,rounded corners=1.5pt,
+    text width=24mm,align=center,minimum height=16mm,inner sep=1.5mm,
+    font=\small},
+  flow/.style={-Latex,thick,draw=inkblue!80}
+]
+\node[stage box] (old) {已接受 $t_n$\\状态与历史};
+\node[stage box,right=of old] (geometry) {端点几何\\位置、壁采样};
+\node[stage box,right=of geometry] (trial) {端点状态\\格网与场量};
+\node[stage box,right=of trial] (rhs) {端点导数\\$D_i$ 与 $\boldsymbol{a}_i^p$};
+\node[stage box,fill=inkblue!10,right=of rhs] (commit) {计算步长上限\\提交 $t_{n+1}$};
+\draw[flow] (old) -- (geometry);
+\draw[flow] (geometry) -- (trial);
+\draw[flow] (trial) -- (rhs);
+\draw[flow] (rhs) -- (commit);
+\end{tikzpicture}
+\caption{一个已接受时间步的求值顺序。端点导数与端点几何、状态同层。}
+\label{fig:step}
+\end{figure}
+
+每个成功步保留一个已接受的历史时间层，包含速度、密度、两者所需的导数、上一请求时长及中心差分计数。跨格重排后按稳定 ID 取回历史。只有端点字段、导数与下一步上限均计算成功，才提交候选状态、历史及壁相位。失败保留先前的已接受状态和时钟。
+
+\subsection{声学上限与运动壁的时间域}
+
+声学步长以参考声速 $c_0$ 与流体最大速率之和估计传播尺度。给定 $0<C\le 1$，按已接受状态计算
+\begin{equation}
+  \Delta t_{\mathrm{ac},n}=\frac{C h}{c_0+v_{\max,n}},
+  \qquad v_{\max,n}=\max_{i\in\mathcal{F}}\lVert\boldsymbol{v}_{i,n}\rVert,
+  \label{eq:cfl}
+\end{equation}
+其中 $\mathcal{F}$ 是流体粒子集合，空集合时取 $v_{\max,n}=0$。初始化及每个成功步都计算下一次可请求的上限。单精度构建中，声学上限在需要时向下调整，使转为粒子计算精度后的步长仍在声学上限内。
+
+对运动壁组 $G$，调用方给出在整段轨迹内有效的采样上限 $s_G$。记该组当前已接受的历时为 $\tau_{G,n}$，从起始相位到定义域右端点的总历时为 $\tau_{G,\mathrm{end}}$，无有限右端点时取 $+\infty$。实际可请求的上限综合为
+\begin{equation}
+  \begin{aligned}
+  L_{G,n}&=\min(s_G,\,\tau_{G,\mathrm{end}}-\tau_{G,n}), \\
+  \Delta t_{\max,n}&=\min\bigl(\Delta t_{\mathrm{ac},n},\,\min_G L_{G,n}\bigr).
+  \end{aligned}
+  \label{eq:wall-step-limit}
+\end{equation}
+无运动壁组时使用声学上限。有限轨迹允许提交至右端点，之后上限为零。壁轨迹周期用于回调相位折返，有限域与历时限制仍适用。
+
+调用方提交正步长，绝对时间端点须有限且晚于当前时间。计算每组壁端点前还要检查有限精度得到的实际历时增量。记 $\delta_G=\tau_{G,n+1}-\tau_{G,n}$，要求端点仍在定义域内，$0<\delta_G\le L_{G,n}$，且 $|\delta_G-\Delta t_n|$ 不超过该组声明的时间分辨容差。粒子积分所用请求时长转为数值精度后须仍为正。调用方根据已发布上限选择步长。协调器在首个失败处停止，直接驱动参与者时可以从同一个已接受时间另行请求合法步长。
+
+\section{误差与验证}\label{sec:verification}
+
+\subsection{开顶水箱的解析静水解}
+令 $z$ 轴向上，液面位于 $z=H$，重力为 $\boldsymbol g=-g\boldsymbol e_z$。
+静止流体满足 $\mathrm dp/\mathrm dz=-\rho g$，液面表压 $p(H)=0$。
+由式~\eqref{eq:tait}，液面密度为 $\rho_0$。记 $\chi=\rho/\rho_0$，
+则 $\mathrm dp/\mathrm d\rho=c_0^2\chi^{\gamma-1}$。从液面向下积分得
+\[
+  \int_1^{\chi(z)} s^{\gamma-2}\,\mathrm ds=\frac{g(H-z)}{c_0^2}
+  \equiv \eta(z).
+\]
+由此得到液面以下的密度与表压
+\begin{equation}\label{eq:hydrostatic-density}
+ \frac{\rho_*(z)}{\rho_0}=
+ \begin{cases}
+   [1+(\gamma-1)\eta(z)]^{1/(\gamma-1)}, & \gamma\ne1,\\
+   \exp[\eta(z)], & \gamma=1,
+ \end{cases}
+ \qquad
+ p_*(z)=B\left[\left(\frac{\rho_*(z)}{\rho_0}\right)^\gamma-1\right].
+\end{equation}
+幂函数取正密度分支，要求 $1+(\gamma-1)\eta>0$。当 $\gamma=1$，
+积分为 $\log\chi$，对应 $p_*=\rho_0c_0^2(\exp\eta-1)$。
+当 $\eta\ll1$，$p_*=\rho_0 g(H-z)[1+O(\eta)]$。
+验证水箱取 $H=6\,\mathrm m$、$g=9.81\,\mathrm{m/s^2}$、
+$\rho_0=1000\,\mathrm{kg/m^3}$、$c_0=80\,\mathrm{m/s}$、$\gamma=7$。
+底部的 $\eta\approx0.00920$，故 $\rho_0gH=58.86\,\mathrm{kPa}$
+可作为压力误差的归一化尺度。轨迹诊断用式~\eqref{eq:hydrostatic-density}
+计算各粒子实际高度处的参考表压，高于开口时参考表压取零。
+
+\subsection{初始粒子求积与自由面截断}
+静态诊断在流体与壁的格心按 $m_j=\rho_*(z_j)\Delta x^3$ 赋质量。
+底部、侧面和交角均铺设厚 $2h$ 的壁层，顶部开放。
+在初始几何上由 $\rho_i^{\Sigma}=\sum_jm_jW_{ij}$ 重建密度，再求表压与
+$\boldsymbol A_i=\boldsymbol a_i^{p}+\boldsymbol g$。
+常数场可将支撑域的几何影响从粒子求积误差中分出。令 $V$ 为流体与壁粒子
+所代表的连续体积，则
+\[
+ S_i=\sum_j\Delta x^3W_{ij},\qquad I_i=\int_V W(\lVert\boldsymbol{x}_i-\boldsymbol{y}\rVert,h)
+ \,\mathrm{d}^3y,\qquad
+ S_i-1=(S_i-I_i)+(I_i-1).
+\]
+第一项测量离散求积残差，第二项测量开顶截去的核权重。距液面至少 $2h$ 时，
+完整支撑球给出 $I_i=1$。核中心落在平液面上时，由球对称性知 $I_i=1/2$。
+即使精确计算该积分，靠近开口的常数场重建仍会偏低。
+对线性场 $f=z$ 另可将离散梯度与 $\boldsymbol e_z$ 对照。
+
+\texttt{2026-12-03T14:19:16+08:00} 在 macOS arm64、AppleClang 21.0.0、
+Kokkos 5.2.2 Serial、Release double 下复核静态数据。
+固定 $h/\Delta x=1$ 从 $6^3$ 加密到 $24^3$，全箱压力误差 RMS
+由 $253.97$ 降至 $126.52\,\mathrm{kPa}$，自由面层内的相应值却分别为
+$440.55$ 和 $439.20\,\mathrm{kPa}$。该层按 $H-z_i<2h$ 选取，
+所占粒子数由 $1/3$ 降至 $1/12$。同期全箱净加速度 RMS 从 $25.698g$
+增至 $51.405g$。这些量刻画核求和初态的空间误差。时间轨迹直接输入
+$\rho_i^0=\rho_*(z_i)$ 并取零初速，随后用式~\eqref{eq:continuity-sph}
+推进密度，使用式~\eqref{eq:pressure-sph} 计算的加速度仍可留下静水平衡残差。
+
+\subsection{算子与时间离散的独立对照}
+
+格网查询按稳定 ID 与独立全粒子扫描比较邻居集合。压力算子用
+式~\eqref{eq:pair-check} 检查不等质量粒子对在正、负表压下的受力方向和力平衡。
+固定壁与加速壁的测试独立计算式~\eqref{eq:wall-pressure} 的压头及流体受力。
+离散壁运动回放将同一壁轨迹提供给求解器和独立 RK4 参考，
+比较流体的动量变化及界面冲量。
+
+恒定重力下，单粒子位置和速度与抛物线解析轨迹比较。
+光滑流体粒子对则用式~\eqref{eq:density-sum} 在初末位置重算核和，
+并以核和的变化作为密度增量的参考。用 $2$、$4$、$8$ 个等长时间步
+到达同一时刻，相邻两档的最大密度误差之比须在 $4\pm0.15$ 内。
+这检验了 Euler 启动配合中心差分在该算例中的二阶时间行为。
+另一组不等质量粒子轨迹以独立全粒子求和逐步核对位置、速度和密度，
+覆盖第 41 步再同步及后续变步长。两类对照评估给定离散粒子的时间推进。
+水箱的空间误差与壁面误差需用各自的指标衡量。
+
+\subsection{轨迹指标与验收状态}
+对粒子集合 $D$ 定义质量加权均方根
+$R_D(X)=[\sum_{i\in D}m_i\lVert X_i\rVert^2/\sum_{i\in D}m_i]^{1/2}$，标量取绝对值。
+水箱驱动在每个已接受步读取提交状态，记录全体流体的速度和压力误差。
+通过稳定标识连接相邻位置，当该线段向外穿过底面或四个有限侧面时，
+记录一次事件。重复穿越分别计数，开放顶面不计作实体面。
+驱动在四个指定物理时刻保存粒子帧，用末帧重新计算箱内压力误差。
+
+常规 $6^3$ 输出回归检查四类 CSV 的生成、已有文件保护与同目录并发写入。
+$6^3$ 轨迹复跑于 \texttt{2026-12-03T14:43:26+08:00} 完成。
+在同一硬件与工具链下使用 Kokkos 5.2.2 Serial、Release float 运行，
+601 步抵达 $T=2.34765625\,\mathrm s$。末帧的 216 个流体粒子全部在箱内，
+实体面向外穿越次数为零。
+终点箱内压力误差为 $272.24\,\mathrm{Pa}$，约为 $\rho_0gH$ 的
+$0.46\%$，全程速度 RMS 峰值为 $0.010715\,\mathrm{m/s}$。
+
+$24^3$ 的 Release float 物理验收要求准确到达 $T$，末帧箱内有全部
+$24^3$ 个流体粒子，五个实体面全程零向外穿越，并同时满足
+\begin{align*}
+ R_{\text{末帧箱内}}(p_i-p_*(z_i)) &\le 0.05\rho_0 gH=2943\,\mathrm{Pa}, \\
+ \max_{n} R_{\text{全体流体}}(\boldsymbol{v}_i^n)
+ &\le 0.01\sqrt{gH}\approx0.07672\,\mathrm{m/s}.
+\end{align*}
+速度峰值覆盖初态及每个已接受步。此项验收目前在 CTest 与 Serial CI 中暂停。
+上述轨迹数值仅对应所列 $6^3$ 工况，四组静态核求积诊断也只评估初始场。
+
+\clearpage
+\appendix
+\section{公式与仓库证据}\label{sec:traceability}
+
+实现列的文件位于 \path{src/methods/sph/}。
+\path{WcsphStep3D.cpp} 位于 \path{src/participants/sph/}。
+测试、静水夹具和轨迹驱动位于 \path{tests/methods/sph/}，
+验证记录位于 \path{validation/sph/}。
+
+\begingroup
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.28}
+\noindent\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{.26\linewidth}%
+    >{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+公式或步骤 & 实现入口 & 验证用例或记录 \\
+\midrule
+Tait 正逆关系 \eqref{eq:tait}、\eqref{eq:tait-inverse}
+  & \path{TaitEos.cpp}
+  & \path{pressure_3d_tests.cpp}\\
+M$_4$ 核 \eqref{eq:kernel}、\eqref{eq:kernel-gradient} 与格网
+  & \path{Density3D.hpp}\newline
+    \path{neighbors/NeighborView3D.hpp}\newline
+    \path{neighbors/CellGrid.cpp}
+  & \path{cell_grid_tests.cpp}\newline
+    \path{cell-begin-serial.md}\\
+密度求和 \eqref{eq:density-sum} 与变化率 \eqref{eq:continuity-sph}
+  & \path{Density3D.cpp}\newline
+    \path{Continuity3D.cpp}
+  & \path{continuity_tests.cpp}\newline
+    \path{hydrostatic_initial_tests.cpp}\\
+压力加速度 \eqref{eq:pressure-sph} 与粒子对 \eqref{eq:pair-check}
+  & \path{Pressure3D.cpp}
+  & \path{pressure_3d_tests.cpp}\newline
+    \path{wcsph-pressure-serial.md}\\
+Adami 壁压 \eqref{eq:wall-pressure} 与壁运动 \eqref{eq:wall-motion}
+  & \path{AdamiWallPressure3D.cpp}\newline
+    \path{PrescribedMovingWall3D.cpp}
+  & \path{adami_wall_tests.cpp}\newline
+    \path{velocity-driven-wall-serial.md}\newline
+    \path{wall-exchange-serial.md}\\
+推进 \eqref{eq:position-step}--\eqref{eq:time-ab2} 与上限 \eqref{eq:cfl}、\eqref{eq:wall-step-limit}
+  & \path{Verlet3D.cpp}\newline
+    \path{WcsphStep3D.cpp}
+  & \path{verlet_window_tests.cpp}\newline
+    \path{central-difference-serial.md}\\
+静水剖面 \eqref{eq:hydrostatic-density}、轨迹与验收状态
+  & \path{hydrostatic_trajectory.cpp}\newline
+    \path{hydrostatic_tank_fixture.hpp}
+  & \path{hydrostatic-initial-resolution.md}\newline
+    \path{hydrostatic-continuity-repair.md}\newline
+    \path{CMakeLists.txt}\\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\pdfbookmark[1]{参考文献}{bibliography}
+\begin{thebibliography}{9}
+\small\raggedright
+\bibitem{becker2007}
+M.~Becker and M.~Teschner.
+Weakly compressible SPH for free surface flows.
+\emph{Eurographics/SIGGRAPH Symposium on Computer Animation}, 2007.
+\href{https://doi.org/10.2312/SCA/SCA07/209-218}{DOI 10.2312/SCA/SCA07/209-218}.
+
+\bibitem{price2012}
+D.~J.~Price.
+Smoothed particle hydrodynamics and magnetohydrodynamics.
+\emph{Journal of Computational Physics}, 231(3), 759--794, 2012.
+\href{https://doi.org/10.1016/j.jcp.2010.12.011}{DOI 10.1016/j.jcp.2010.12.011}.
+
+\bibitem{adami2012}
+S.~Adami, X.~Y.~Hu, and N.~A.~Adams.
+A generalized wall boundary condition for smoothed particle hydrodynamics.
+\emph{Journal of Computational Physics}, 231(21), 7057--7075, 2012.
+\href{https://doi.org/10.1016/j.jcp.2012.05.005}{DOI 10.1016/j.jcp.2012.05.005}.
+
+\bibitem{dualsphysics-formulation}
+DualSPHysics.
+\href{https://github.com/DualSPHysics/DualSPHysics/wiki/3.-SPH-formulation#371-verlet-scheme}
+{SPH formulation, \S\,3.7.1, Verlet scheme}.
+\end{thebibliography}
+\end{document}
