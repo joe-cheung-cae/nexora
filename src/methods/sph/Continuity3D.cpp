@@ -9,12 +9,14 @@ using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t
 std::array<real, 3> read_components(const Velocity3D::const_type& velocity, std::size_t row) {
     return {velocity(row, 0), velocity(row, 1), velocity(row, 2)};
 }
-} // namespace
+}  // namespace
 
 Status evaluate_density_rate_3d(const Kokkos::Serial& exec, const NeighborView3D& grid,
-    const Velocity3D::const_type& owned_velocity, const NeighborView3D::Indices& slot_to_owned_row,
-    const DensityRate3D& rate, const Velocity3D& wall_velocity, const StageVelocityReady3D& wall_ready,
-    const WriteWallVelocity3D& write_wall) {
+                                const Velocity3D::const_type& owned_velocity,
+                                const NeighborView3D::Indices& slot_to_owned_row,
+                                const DensityRate3D& rate, const Velocity3D& wall_velocity,
+                                const StageVelocityReady3D& wall_ready,
+                                const WriteWallVelocity3D& write_wall) {
     const auto rows = grid.owned_slots().extent(0);
     if (!rows)
         return {};
@@ -46,28 +48,30 @@ Status evaluate_density_rate_3d(const Kokkos::Serial& exec, const NeighborView3D
         return true;
     };
     std::size_t invalid{};
-    Kokkos::parallel_reduce("sph.continuity.evaluate_density_rate", Policy(exec, 0, rows),
+    Kokkos::parallel_reduce(
+        "sph.continuity.evaluate_density_rate", Policy(exec, 0, rows),
         [&](std::size_t row, std::size_t& errors) {
             const auto center_velocity = read_components(owned_velocity, row);
             real value = 0;
-            grid.for_each_neighbor_with_displacement(row,
-                [&](LocalIndex slot, real d2, real dx, real dy, real dz) {
-                    const real q = Kokkos::sqrt(d2) / h;
-                    if (q == 0 || q >= 2)
-                        return;
-                    std::array<real, 3> neighbor_velocity;
-                    if (!read_velocity(slot, neighbor_velocity))
-                        return;
-                    const std::array displacement{dx, dy, dz};
-                    real dot = 0;
-                    for (int axis = 0; axis < 3; ++axis)
-                        dot += (center_velocity[axis] - neighbor_velocity[axis]) * displacement[axis];
-                    const real gradient = m4_negative_radial_derivative_over_q_inside_support_3d(q);
-                    value += (dot * fields.mass(slot)) * gradient * inverse_h5;
-                });
+            grid.for_each_neighbor_with_displacement(row, [&](LocalIndex slot, real d2, real dx,
+                                                              real dy, real dz) {
+                const real q = Kokkos::sqrt(d2) / h;
+                if (q == 0 || q >= 2)
+                    return;
+                std::array<real, 3> neighbor_velocity;
+                if (!read_velocity(slot, neighbor_velocity))
+                    return;
+                const std::array displacement{dx, dy, dz};
+                real dot = 0;
+                for (int axis = 0; axis < 3; ++axis)
+                    dot += (center_velocity[axis] - neighbor_velocity[axis]) * displacement[axis];
+                const real gradient = m4_negative_radial_derivative_over_q_inside_support_3d(q);
+                value += (dot * fields.mass(slot)) * gradient * inverse_h5;
+            });
             rate(row) = value;
             errors += !Kokkos::isfinite(value);
-        }, invalid);
+        },
+        invalid);
     if (wall_failed)
         return {StatusCode::numerical_failure, "unrepresentable WCSPH moving wall velocity"};
     if (invalid)
@@ -75,4 +79,4 @@ Status evaluate_density_rate_3d(const Kokkos::Serial& exec, const NeighborView3D
     return {};
 }
 
-} // namespace nexora::sph
+}  // namespace nexora::sph

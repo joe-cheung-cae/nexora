@@ -1,10 +1,10 @@
 #pragma once
 
-#include "Density3D.hpp"
-#include "TaitEos.hpp"
-
 #include <array>
 #include <functional>
+
+#include "Density3D.hpp"
+#include "TaitEos.hpp"
 
 namespace nexora::sph {
 
@@ -40,4 +40,4 @@ Status evaluate_step_pressure_3d(const Kokkos::Serial&, const NeighborView3D&, c
                                  const Acceleration3D&, const WallAccelerationAt3D&,
                                  const std::array<real, 3>& gravity, bool initial_density);
 
-} // namespace nexora::sph
+}  // namespace nexora::sph

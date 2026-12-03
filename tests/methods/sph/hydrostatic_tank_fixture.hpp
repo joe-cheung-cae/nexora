@@ -1,17 +1,16 @@
 #pragma once
 
-#include "cell_grid_oracle.hpp"
-
 #include <cmath>
 #include <methods/sph/Pressure3D.hpp>
+
+#include "cell_grid_oracle.hpp"
 
 namespace sph_test::hydrostatic {
 inline constexpr double tank_size = 6, gravity = 9.81;
 inline constexpr sph::WcsphParameters eos{1000, 80, 7};
 
 inline double depth_term(double z) {
-    return (eos.gamma - 1) * gravity * (tank_size - z) /
-           (eos.sound_speed * eos.sound_speed);
+    return (eos.gamma - 1) * gravity * (tank_size - z) / (eos.sound_speed * eos.sound_speed);
 }
 
 inline double log_density_ratio(double z) {
@@ -21,7 +20,8 @@ inline double log_density_ratio(double z) {
 inline real hydrostatic_density(real z) {
     const real relative_depth = (eos.gamma - real(1)) * real(gravity) * (real(tank_size) - z) /
                                 (eos.sound_speed * eos.sound_speed);
-    return eos.reference_density * std::pow(real(1) + relative_depth, real(1) / (eos.gamma - real(1)));
+    return eos.reference_density *
+           std::pow(real(1) + relative_depth, real(1) / (eos.gamma - real(1)));
 }
 
 inline real conventional_mass(real z, real spacing) {
@@ -49,11 +49,12 @@ inline Tank make_tank(int n, real h, std::uint64_t first_wall_id = 0) {
                 auto& particles = fluid ? tank.fluid : tank.wall;
                 const std::uint64_t id = particles.size() + (fluid ? 1 : first_wall_id);
                 const real center_z = (real(z) + real(.5)) * dx;
-                particles.push_back({{(real(x) + real(.5)) * dx,
-                                      (real(y) + real(.5)) * dx,
-                                      center_z},
-                                     conventional_mass(center_z, dx), id, 0});
+                particles.push_back(
+                    {{(real(x) + real(.5)) * dx, (real(y) + real(.5)) * dx, center_z},
+                     conventional_mass(center_z, dx),
+                     id,
+                     0});
             }
     return tank;
 }
-} // namespace sph_test::hydrostatic
+}  // namespace sph_test::hydrostatic

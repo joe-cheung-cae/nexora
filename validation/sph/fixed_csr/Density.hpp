@@ -23,4 +23,4 @@ struct DensityInput {
 // the supplied instance before publication or discard. The owned diagnostic uses
 // ordinary real accumulation and checks that the result is finite.
 Result<real> evaluate_density(const Kokkos::Serial&, const DensityInput&, const Values& output);
-} // namespace nexora::sph_fixture
+}  // namespace nexora::sph_fixture

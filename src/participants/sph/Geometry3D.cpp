@@ -11,15 +11,15 @@ Status establish_owned_rows(const Kokkos::Serial& exec, Geometry3D& geometry,
     if (!ticket.ok())
         return ticket.status();
     Geometry3D::Indices::non_const_type rows(
-        Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "sph.geometry.owned_row_to_input"), n);
+        Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "sph.geometry.owned_row_to_input"),
+        n);
     using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
-    Kokkos::parallel_for("sph.geometry.map_owned_rows", Policy(exec, 0, n), [&](std::size_t row) {
-        rows(row) = sorted_to_input(owned_slots(row));
-    });
+    Kokkos::parallel_for("sph.geometry.map_owned_rows", Policy(exec, 0, n),
+                         [&](std::size_t row) { rows(row) = sorted_to_input(owned_slots(row)); });
     exec.fence("sph.geometry.owned_rows_ready");
     geometry.row_storage = std::move(ticket).value();
     geometry.owned_row_to_input = rows;
     return {};
 }
 
-} // namespace nexora::sph
+}  // namespace nexora::sph

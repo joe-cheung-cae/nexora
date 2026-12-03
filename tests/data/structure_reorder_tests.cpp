@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+
 #include "structure_fixture.hpp"
 
 namespace {
@@ -66,11 +67,15 @@ TEST(StructureReorder, Reorder) {
         expect_bank(*state->snapshot(), false);
         ASSERT_EQ(state->snapshot()->q.grant.stamp(), old_stamp);
     };
-    ASSERT_TRUE(!state->reorder(std::array{GlobalEntityId{10}, GlobalEntityId{10},
-                                     GlobalEntityId{20}, GlobalEntityId{40}}).ok());
+    ASSERT_TRUE(!state
+                     ->reorder(std::array{GlobalEntityId{10}, GlobalEntityId{10},
+                                          GlobalEntityId{20}, GlobalEntityId{40}})
+                     .ok());
     ASSERT_NO_FATAL_FAILURE(unchanged());
-    ASSERT_TRUE(!state->reorder(std::array{GlobalEntityId{10}, GlobalEntityId{30},
-                                     GlobalEntityId{20}, GlobalEntityId{99}}).ok());
+    ASSERT_TRUE(!state
+                     ->reorder(std::array{GlobalEntityId{10}, GlobalEntityId{30},
+                                          GlobalEntityId{20}, GlobalEntityId{99}})
+                     .ok());
     ASSERT_NO_FATAL_FAILURE(unchanged());
     // Rejected real input leaves the original issuers open.
     const auto still_packable = pack_bank(exec, *original);
@@ -87,10 +92,14 @@ TEST(StructureReorder, Reorder) {
     ASSERT_NE(reordered->q.values.data(), original->q.values.data());
     ASSERT_NE(reordered->history.values.data(), original->history.values.data());
     const std::array axes{FieldAxis{4}};
-    ASSERT_TRUE(!reordered->q.issuer.read(reordered->q.values, descriptor(3), old_stamp,
-                                     {Association::particle, "1", axes}).ok());
-    ASSERT_TRUE(!original->q.issuer.read(original->q.values, descriptor(3), old_stamp,
-                                    {Association::particle, "1", axes}).ok());
+    ASSERT_TRUE(!reordered->q.issuer
+                     .read(reordered->q.values, descriptor(3), old_stamp,
+                           {Association::particle, "1", axes})
+                     .ok());
+    ASSERT_TRUE(
+        !original->q.issuer
+             .read(original->q.values, descriptor(3), old_stamp, {Association::particle, "1", axes})
+             .ok());
     ASSERT_NE(original->order.layout(), reordered->order.layout());
     ASSERT_NE(original->adjacency.rows().layout(), reordered->order.layout());
     ASSERT_NE(original->adjacency.columns().layout(), reordered->order.layout());
@@ -111,8 +120,11 @@ TEST(StructureReorder, NextCommitAndLifetime) {
         original = state->snapshot();
         ASSERT_TRUE(state->reorder(reordered_ids).ok());
         reordered = state->snapshot();
-        ASSERT_EQ(state->commit_values(std::array<real, 4>{21, 11,
-                      std::numeric_limits<real>::quiet_NaN(), 31}).code(), StatusCode::invalid_argument);
+        ASSERT_EQ(state
+                      ->commit_values(
+                          std::array<real, 4>{21, 11, std::numeric_limits<real>::quiet_NaN(), 31})
+                      .code(),
+                  StatusCode::invalid_argument);
         ASSERT_EQ(state->snapshot(), reordered);
         expect_bank(*reordered, true);
         const auto packed = pack_bank(exec, *reordered);
@@ -123,7 +135,8 @@ TEST(StructureReorder, NextCommitAndLifetime) {
         auto expected_stamp = reordered->logical;
         expected_stamp.accepted_version = StateVersion{12};
         ASSERT_EQ(committed->logical, expected_stamp);
-        ASSERT_GT(committed->q.grant.stamp().storage_incarnation, reordered->q.grant.stamp().storage_incarnation);
+        ASSERT_GT(committed->q.grant.stamp().storage_incarnation,
+                  reordered->q.grant.stamp().storage_incarnation);
         ASSERT_NE(committed->order.ids().data(), reordered->order.ids().data());
         ASSERT_GT(committed->ids.grant.stamp().storage_incarnation,
                   reordered->ids.grant.stamp().storage_incarnation);
@@ -145,4 +158,4 @@ TEST(StructureReorder, ExhaustedLayoutVersionPreservesBank) {
     ASSERT_EQ(exhausted->snapshot(), before);
     expect_bank(*before, false);
 }
-} // namespace
+}  // namespace

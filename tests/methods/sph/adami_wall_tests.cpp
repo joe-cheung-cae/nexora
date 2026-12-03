@@ -1,10 +1,12 @@
-#include "cell_grid_oracle.hpp"
 #include <gtest/gtest.h>
+
 #include <limits>
 #include <methods/sph/AdamiWallPressure3D.hpp>
 #include <nexora/simulation/Simulation.hpp>
 #include <numbers>
 #include <participants/sph/WcsphParticipant3D.hpp>
+
+#include "cell_grid_oracle.hpp"
 
 namespace {
 using namespace nexora;
@@ -35,7 +37,8 @@ TEST(SphAdamiWall, InitialAdamiFieldsAndAcousticBoundScaleWithSmoothingLength) {
         sph::Values density("test.scaled_physical_density", 2);
         density(0) = fluid.mass(0) / volume;
         density(1) = fluid.mass(1) / volume;
-        sph::WcsphParticipant3D participant(fluid.get(), 100, parameters, velocity, density, boundary);
+        sph::WcsphParticipant3D participant(fluid.get(), 100, parameters, velocity, density,
+                                            boundary);
         Simulation simulation(participant);
         ASSERT_TRUE(simulation.initialize().ok());
         const auto rows = committed_rows(participant);
@@ -64,10 +67,10 @@ struct WallForceReference {
     std::map<std::uint64_t, std::array<long double, 3>> acceleration;
 };
 
-WallForceReference independent_wall_forces(
-    const std::vector<Particle>& particles, const std::map<std::uint64_t, real>& density,
-    const sph::WcsphVerletParameters& parameters,
-    const std::array<real, 3>& wall_acceleration = {}) {
+WallForceReference independent_wall_forces(const std::vector<Particle>& particles,
+                                           const std::map<std::uint64_t, real>& density,
+                                           const sph::WcsphVerletParameters& parameters,
+                                           const std::array<real, 3>& wall_acceleration = {}) {
     constexpr long double pi = std::numbers::pi_v<long double>;
     const long double rho0 = parameters.eos.reference_density;
     const long double gamma = parameters.eos.gamma;
@@ -100,8 +103,8 @@ WallForceReference independent_wall_forces(
                 head += (static_cast<long double>(parameters.gravity[k]) - wall_acceleration[k]) *
                         (static_cast<long double>(wall.position[k]) - fluid.position[k]);
             weight_sum += weight;
-            weighted_pressure += weight *
-                (result.fluid_pressure.at(fluid.id) + density.at(fluid.id) * head);
+            weighted_pressure +=
+                weight * (result.fluid_pressure.at(fluid.id) + density.at(fluid.id) * head);
         }
         if (weight_sum > 0) {
             const long double raw = weighted_pressure / weight_sum;
@@ -123,15 +126,16 @@ WallForceReference independent_wall_forces(
             const auto pair = other.mass * grad / std::pow(h, 5) *
                               (result.coefficient.at(fluid.id) + result.coefficient.at(other.id));
             for (int k = 0; k < 3; ++k)
-                acceleration[k] += pair *
-                    (static_cast<long double>(fluid.position[k]) - other.position[k]);
+                acceleration[k] +=
+                    pair * (static_cast<long double>(fluid.position[k]) - other.position[k]);
         }
         result.acceleration.emplace(fluid.id, acceleration);
     }
     return result;
 }
 
-void expect_wall_reference(const std::vector<sph::CommittedRow3D>& rows, const WallForceReference& reference,
+void expect_wall_reference(const std::vector<sph::CommittedRow3D>& rows,
+                           const WallForceReference& reference,
                            const sph::WcsphVerletParameters& parameters) {
     const double eps = std::numeric_limits<real>::epsilon();
     const double c2 = parameters.eos.sound_speed * parameters.eos.sound_speed;
@@ -140,18 +144,20 @@ void expect_wall_reference(const std::vector<sph::CommittedRow3D>& rows, const W
     for (const auto& row : rows) {
         const auto id = row.id;
         ASSERT_TRUE(reference.fluid_pressure.contains(id));
-        EXPECT_NEAR(row.pressure, reference.fluid_pressure.at(id),
-                    64 * eps * pressure_scale);
+        EXPECT_NEAR(row.pressure, reference.fluid_pressure.at(id), 64 * eps * pressure_scale);
         const auto observed = row.pressure_acceleration;
         const auto& expected = reference.acceleration.at(id);
         for (int k = 0; k < 3; ++k)
-            EXPECT_NEAR(observed[k], expected[k], 128 * eps *
-                        std::max<long double>(c2 / parameters.eos.gamma, std::abs(expected[k])));
+            EXPECT_NEAR(
+                observed[k], expected[k],
+                128 * eps *
+                    std::max<long double>(c2 / parameters.eos.gamma, std::abs(expected[k])));
     }
 }
 
 // The all-pairs reference leaves the detached dry wall at its original coordinates.
-void check_wall_forces(const std::vector<sph::CommittedRow3D>& rows, std::vector<Particle> particles,
+void check_wall_forces(const std::vector<sph::CommittedRow3D>& rows,
+                       std::vector<Particle> particles,
                        const sph::WcsphVerletParameters& parameters) {
     std::map<std::uint64_t, real> density;
     std::map<std::uint64_t, std::array<real, 3>> positions;
@@ -169,8 +175,7 @@ void check_wall_forces(const std::vector<sph::CommittedRow3D>& rows, std::vector
 }
 
 TEST(SphAdamiWall, WallPressureAndForcesMatchIndependentReference) {
-    const std::vector<Particle> fluid{
-        {{.875, .5, 0}, 2.5, 20, 0}, {{.125, 0, 0}, 1.5, 40, 0}};
+    const std::vector<Particle> fluid{{{.875, .5, 0}, 2.5, 20, 0}, {{.125, 0, 0}, 1.5, 40, 0}};
     const Particle wall{{.125, 0, 0}, 4, 99, 1};
     auto particles = fluid;
     particles.push_back(wall);
@@ -178,8 +183,8 @@ TEST(SphAdamiWall, WallPressureAndForcesMatchIndependentReference) {
     const sph::TaitEos eos(parameters.eos);
     const std::array<real, 3> fixed_acceleration{};
     const Kokkos::Serial exec;
-    const auto grid = checked(sph::CellGrid::build(exec, Fields(particles).get(), 64, {},
-                                                   parameters.smoothing_length));
+    const auto grid = checked(
+        sph::CellGrid::build(exec, Fields(particles).get(), 64, {}, parameters.smoothing_length));
     const auto& sources = grid.fields();
     const auto owned = grid.owned_slots();
     sph::CellGrid::Indices::non_const_type row_of_slot("wall_test.row_of_slot", particles.size());
@@ -192,7 +197,8 @@ TEST(SphAdamiWall, WallPressureAndForcesMatchIndependentReference) {
         row_of_slot(owned(row)) = static_cast<LocalIndex>(row);
 
     const Fields fluid_fields(fluid), wall_fields({wall});
-    const sph::FixedWallParticles3D boundary{wall_fields.position, wall_fields.mass, wall_fields.ids};
+    const sph::FixedWallParticles3D boundary{wall_fields.position, wall_fields.mass,
+                                             wall_fields.ids};
     const sph::Velocity3D velocity("wall_test.velocity", fluid.size());
     for (const real coincident_density : {real{1.125}, real{1.375}}) {
         SCOPED_TRACE(coincident_density);
@@ -208,19 +214,20 @@ TEST(SphAdamiWall, WallPressureAndForcesMatchIndependentReference) {
             owned_pressure(row) = reference.fluid_pressure.at(id);
             input_density(row) = density.at(fluid[row].id);
         }
-        const double raw = sph::wall_pressure(grid.neighbors(), wall_slot, row_of_slot, owned_density,
-                                               owned_pressure, fixed_acceleration, parameters.gravity);
-        const auto coefficient = sph::wall_coefficient(grid.neighbors(), wall_slot, row_of_slot, owned_density,
-                                                       owned_pressure, fixed_acceleration,
-                                                       parameters.gravity, eos);
+        const double raw =
+            sph::wall_pressure(grid.neighbors(), wall_slot, row_of_slot, owned_density,
+                               owned_pressure, fixed_acceleration, parameters.gravity);
+        const auto coefficient =
+            sph::wall_coefficient(grid.neighbors(), wall_slot, row_of_slot, owned_density,
+                                  owned_pressure, fixed_acceleration, parameters.gravity, eos);
         ASSERT_TRUE(coefficient.has_value());
         EXPECT_NEAR(raw, reference.wall_pressure.at(wall.id),
                     32 * std::numeric_limits<real>::epsilon());
         EXPECT_NEAR(*coefficient, reference.coefficient.at(wall.id),
                     16 * std::numeric_limits<real>::epsilon());
 
-        sph::WcsphParticipant3D participant(fluid_fields.get(), 64, parameters, velocity, input_density,
-                                       boundary);
+        sph::WcsphParticipant3D participant(fluid_fields.get(), 64, parameters, velocity,
+                                            input_density, boundary);
         Simulation simulation(participant);
         ASSERT_TRUE(simulation.initialize().ok());
         expect_wall_reference(committed_rows(participant), reference, parameters);
@@ -230,19 +237,18 @@ TEST(SphAdamiWall, WallPressureAndForcesMatchIndependentReference) {
 
 TEST(SphAdamiWall, AcceleratedWallPressureAndForcesMatchIndependentHead) {
     const std::vector<Particle> particles{
-        {{.125, .75, .5}, 1.5, 20, 0},
-        {{.875, .125, .5}, 2.5, 40, 0},
-        {{.25, .375, .5}, 4, 99, 1}};
+        {{.125, .75, .5}, 1.5, 20, 0}, {{.875, .125, .5}, 2.5, 40, 0}, {{.25, .375, .5}, 4, 99, 1}};
     const std::map<std::uint64_t, real> density{{20, real{1.25}}, {40, real{1.125}}};
     const sph::WcsphVerletParameters parameters{{1, 2, 3}, .75, {-.25, .125, -.375}, 1.25};
     const std::array<real, 3> wall_acceleration{1.5, -1, .5};
-    const auto expected = independent_wall_forces(particles, density, parameters, wall_acceleration);
+    const auto expected =
+        independent_wall_forces(particles, density, parameters, wall_acceleration);
     const auto stationary = independent_wall_forces(particles, density, parameters);
     EXPECT_GT(std::abs(expected.wall_pressure.at(99) - stationary.wall_pressure.at(99)), .1);
 
     const Kokkos::Serial exec;
-    const auto grid = checked(sph::CellGrid::build(exec, Fields(particles).get(), 64, {},
-                                                   parameters.smoothing_length));
+    const auto grid = checked(
+        sph::CellGrid::build(exec, Fields(particles).get(), 64, {}, parameters.smoothing_length));
     const auto& query = grid.neighbors();
     const auto& sources = query.fields();
     const auto owned = query.owned_slots();
@@ -265,25 +271,27 @@ TEST(SphAdamiWall, AcceleratedWallPressureAndForcesMatchIndependentHead) {
     const sph::TaitEos eos(parameters.eos);
     const auto raw = sph::wall_pressure(query, wall_slot, row_of_slot, rho, fluid_pressure,
                                         wall_acceleration, parameters.gravity);
-    const auto coefficient = sph::wall_coefficient(query, wall_slot, row_of_slot, rho, fluid_pressure,
-                                                   wall_acceleration, parameters.gravity, eos);
+    const auto coefficient =
+        sph::wall_coefficient(query, wall_slot, row_of_slot, rho, fluid_pressure, wall_acceleration,
+                              parameters.gravity, eos);
     ASSERT_TRUE(coefficient.has_value());
     EXPECT_NEAR(raw, expected.wall_pressure.at(99), 64 * std::numeric_limits<real>::epsilon());
-    EXPECT_NEAR(*coefficient, expected.coefficient.at(99), 32 * std::numeric_limits<real>::epsilon());
+    EXPECT_NEAR(*coefficient, expected.coefficient.at(99),
+                32 * std::numeric_limits<real>::epsilon());
 
     sph::WallAcceleration3D wall_a("moving_wall_test.acceleration", 3);
-    for (int k = 0; k < 3; ++k)
-        wall_a(wall_slot, k) = wall_acceleration[k];
+    for (int k = 0; k < 3; ++k) wall_a(wall_slot, k) = wall_acceleration[k];
     sph::Values pressure("moving_wall_test.pressure", 2);
     sph::Acceleration3D acceleration("moving_wall_test.fluid_acceleration", 2);
     ASSERT_TRUE(sph::evaluate_pressure_3d(exec, query, eos, rho, pressure, acceleration, wall_a,
-                                          parameters.gravity).ok());
+                                          parameters.gravity)
+                    .ok());
     std::vector<sph::CommittedRow3D> observed;
     for (std::size_t row = 0; row < owned.extent(0); ++row)
         observed.push_back({.id = sources.ids(owned(row)),
                             .pressure = pressure(row),
-                            .pressure_acceleration =
-                                {acceleration(row, 0), acceleration(row, 1), acceleration(row, 2)}});
+                            .pressure_acceleration = {acceleration(row, 0), acceleration(row, 1),
+                                                      acceleration(row, 2)}});
     ASSERT_NO_FATAL_FAILURE(expect_wall_reference(observed, expected, parameters));
 }
 
@@ -298,8 +306,8 @@ TEST(SphAdamiWall, StandaloneWallAccelerationMayOverlapAccelerationButNotPressur
     rho(0) = 1;
     sph::Acceleration3D acceleration("test.acceleration", 1);
     const auto evaluate = [&](const sph::Values& p, const sph::Acceleration3D& a) {
-        return sph::evaluate_pressure_3d(exec, grid.neighbors(), sph::TaitEos({1, 2, 2}),
-                                         rho, p, a, wall_a, {});
+        return sph::evaluate_pressure_3d(exec, grid.neighbors(), sph::TaitEos({1, 2, 2}), rho, p, a,
+                                         wall_a, {});
     };
     ASSERT_TRUE(evaluate(pressure, acceleration).ok());
     EXPECT_EQ(pressure(0), 0);
@@ -332,7 +340,8 @@ TEST(SphAdamiWall, FixedSourcesMatchIndependentWallForcesAcrossSteps) {
     sph::Values initial_density("wall_test.initial_density", fluid.size());
     initial_density(0) = real{1.125};
     initial_density(1) = real{1.25};
-    sph::WcsphParticipant3D participant(input.get(), 4096, parameters, velocity, initial_density, boundary);
+    sph::WcsphParticipant3D participant(input.get(), 4096, parameters, velocity, initial_density,
+                                        boundary);
     Simulation simulation(participant);
     ASSERT_TRUE(simulation.initialize().ok());
 
@@ -380,7 +389,8 @@ TEST(SphAdamiWall, InverseEosFailureRetainsAcceptedState) {
     velocity(0, 2) = 3;
     const sph::WcsphVerletParameters parameters{{1, 1, 1}, 1, {0, 0, -10}};
     const sph::FixedWallParticles3D boundary{wall.position, wall.mass, wall.ids};
-    sph::WcsphParticipant3D participant(fluid.get(), 128, parameters, velocity, fluid.mass, boundary);
+    sph::WcsphParticipant3D participant(fluid.get(), 128, parameters, velocity, fluid.mass,
+                                        boundary);
     Simulation simulation(participant);
     ASSERT_TRUE(simulation.initialize().ok());
 
@@ -395,4 +405,4 @@ TEST(SphAdamiWall, InverseEosFailureRetainsAcceptedState) {
     EXPECT_TRUE(simulation.finalize().ok());
     EXPECT_EQ(participant.resource_usage().controlled_bytes, 0u);
 }
-} // namespace
+}  // namespace

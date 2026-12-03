@@ -1,8 +1,7 @@
-#include "cell_grid_oracle.hpp"
+#include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cmath>
-#include <gtest/gtest.h>
 #include <iomanip>
 #include <limits>
 #include <nexora/simulation/Simulation.hpp>
@@ -12,6 +11,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "cell_grid_oracle.hpp"
 
 namespace {
 using namespace nexora;
@@ -99,8 +100,7 @@ void fit_fluid_mass(Tank& tank) {
     for (int iteration = 0; iteration < 200; ++iteration) {
         for (std::size_t i = 0; i < masses.size(); ++i) {
             double fluid_density = 0;
-            for (const auto& [j, w] : rows[i].fluid_weights)
-                fluid_density += w * masses[j];
+            for (const auto& [j, w] : rows[i].fluid_weights) fluid_density += w * masses[j];
             const double target = exact_density(tank.fluid[i].position[2]) - rows[i].wall_density;
             updated[i] = masses[i] * target / fluid_density;
         }
@@ -179,8 +179,8 @@ Observation observe(sph::WcsphParticipant3D& participant, const Tank& tank) {
             return std::all_of(vector.begin(), vector.end(),
                                [](real component) { return std::isfinite(component); });
         };
-        if (!std::isfinite(pressure) || !std::isfinite(row.density) || !finite(x) ||
-            !finite(v) || !finite(a)) {
+        if (!std::isfinite(pressure) || !std::isfinite(row.density) || !finite(x) || !finite(v) ||
+            !finite(a)) {
             ADD_FAILURE() << "Nonfinite tank fields for fluid particle " << id;
             return;
         }
@@ -298,7 +298,8 @@ void run_tank(const Tank& tank, bool uncompensated) {
     const sph::Values initial_density("tank.initial_density", tank.fluid.size());
     for (std::size_t i = 0; i < tank.fluid.size(); ++i)
         initial_density(i) = static_cast<real>(exact_density(tank.fluid[i].position[2]));
-    sph::WcsphParticipant3D participant(fluid.get(), 10000, parameters, rest, initial_density, fixed);
+    sph::WcsphParticipant3D participant(fluid.get(), 10000, parameters, rest, initial_density,
+                                        fixed);
     Simulation simulation(participant);
     ASSERT_TRUE(simulation.initialize().ok());
 
@@ -417,10 +418,8 @@ void run_tank(const Tank& tank, bool uncompensated) {
     EXPECT_LT(peak_rms_pressure_error / pressure_scale, .25);
     EXPECT_LT(peak_rms_speed / gravity_speed, .2);
     EXPECT_LT(peak_max_speed / gravity_speed, .5);
-    for (const auto& region : last.pressure_region)
-        EXPECT_GT(region.mass, 0);
-    for (const auto& layer : last.pressure_layer)
-        ASSERT_GT(layer.mass, 0);
+    for (const auto& region : last.pressure_region) EXPECT_GT(region.mass, 0);
+    for (const auto& layer : last.pressure_layer) ASSERT_GT(layer.mass, 0);
     for (std::size_t k = 1; k < last.pressure_layer.size(); ++k) {
         const auto& lower = last.pressure_layer[k - 1];
         const auto& upper = last.pressure_layer[k];
@@ -436,4 +435,4 @@ TEST(SphHydrostaticTank, OpenFiveFaceTankUnderGravity) {
     fit_fluid_mass(tank);
     ASSERT_NO_FATAL_FAILURE(run_tank(tank, false));
 }
-} // namespace
+}  // namespace

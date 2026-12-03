@@ -1,16 +1,15 @@
 #pragma once
 
-#include <methods/sph/ParticleFields3D.hpp>
-
 #include <array>
 #include <memory>
+#include <methods/sph/ParticleFields3D.hpp>
 #include <utility>
 
 namespace nexora::sph {
 
 // A sorted stage query retains only the arrays used in its stencils.
 class NeighborView3D {
-  public:
+   public:
     using Indices = Kokkos::View<const LocalIndex*, Kokkos::HostSpace>;
     NeighborView3D(const NeighborView3D&) = default;
     NeighborView3D(NeighborView3D&&) = default;
@@ -20,8 +19,12 @@ class NeighborView3D {
         return *this;
     }
 
-    real smoothing_length() const { return smoothing_length_; }
-    real support_radius() const { return 2 * smoothing_length_; }
+    real smoothing_length() const {
+        return smoothing_length_;
+    }
+    real support_radius() const {
+        return 2 * smoothing_length_;
+    }
 
     const ParticleFields3D& fields() const {
         return fields_;
@@ -30,7 +33,8 @@ class NeighborView3D {
         return owned_slots_;
     }
     // row indexes owned_slots(); callback receives a sorted source slot and squared distance.
-    template <class Callback> void for_each_neighbor(std::size_t row, Callback&& visit) const {
+    template <class Callback>
+    void for_each_neighbor(std::size_t row, Callback&& visit) const {
         for_each_neighbor_of_slot(owned_slots_(row), std::forward<Callback>(visit));
     }
 
@@ -38,7 +42,7 @@ class NeighborView3D {
     template <class Callback>
     void for_each_neighbor_of_slot(LocalIndex self, Callback&& visit) const {
         for_each_neighbor_impl(self,
-            [&](LocalIndex j, real d2, real, real, real) { visit(j, d2); });
+                               [&](LocalIndex j, real d2, real, real, real) { visit(j, d2); });
     }
 
     // The displacement is position(neighbor) - position(center), using the
@@ -48,7 +52,7 @@ class NeighborView3D {
         for_each_neighbor_impl(owned_slots_(row), std::forward<Callback>(visit));
     }
 
-  private:
+   private:
     template <class Callback>
     void for_each_neighbor_impl(LocalIndex self, Callback&& visit) const {
         std::array<real, 3> center{};
@@ -100,11 +104,11 @@ class NeighborView3D {
 
     real smoothing_length_ = 1;
     real radius_squared_ = 4;
-    std::array<std::shared_ptr<const void>, 3> field_storage_; // position, mass, IDs/ghost
+    std::array<std::shared_ptr<const void>, 3> field_storage_;  // position, mass, IDs/ghost
     std::shared_ptr<const void> cells_ticket_;
     ParticleFields3D fields_;
     Indices owned_slots_, cell_begin_;
     std::array<std::int64_t, 3> origin_{};
     std::array<std::size_t, 3> shape_{};
 };
-} // namespace nexora::sph
+}  // namespace nexora::sph

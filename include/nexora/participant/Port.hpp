@@ -23,4 +23,4 @@ struct PortDescriptor {
     }
 };
 
-} // namespace nexora
+}  // namespace nexora

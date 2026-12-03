@@ -1,7 +1,7 @@
 #include "Density3D.hpp"
-#include <solver/SolverErrors.hpp>
 
 #include <numbers>
+#include <solver/SolverErrors.hpp>
 
 namespace nexora::sph {
 real density_at_slot_3d(const NeighborView3D& grid, LocalIndex self) {
@@ -24,7 +24,7 @@ Status evaluate_density_3d(const Kokkos::Serial& exec, const NeighborView3D& gri
         std::size_t invalid = 0;
         Kokkos::parallel_reduce(
             "sph.grid.density_3d", Policy(exec, 0, rows.extent(0)),
-            KOKKOS_LAMBDA(std::size_t row, std::size_t& failures) {
+            KOKKOS_LAMBDA(std::size_t row, std::size_t & failures) {
                 const real sum = density_at_slot_3d(grid, rows(row));
                 if (Kokkos::isfinite(sum))
                     density(row) = sum;
@@ -35,8 +35,8 @@ Status evaluate_density_3d(const Kokkos::Serial& exec, const NeighborView3D& gri
         if (invalid != 0)
             return Status{StatusCode::numerical_failure, "3D SPH density exceeds real range"};
         return {};
-    } NEXORA_SOLVER_CATCH("cannot allocate 3D SPH density",
-                          "cannot evaluate 3D SPH density")
+    }
+    NEXORA_SOLVER_CATCH("cannot allocate 3D SPH density", "cannot evaluate 3D SPH density")
 }
 
-} // namespace nexora::sph
+}  // namespace nexora::sph

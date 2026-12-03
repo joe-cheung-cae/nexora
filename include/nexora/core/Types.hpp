@@ -3,8 +3,9 @@
 #include <functional>
 #include <nexora/core/Real.hpp>
 namespace nexora {
-template <class Tag, class T = std::uint64_t> class StrongValue {
-  public:
+template <class Tag, class T = std::uint64_t>
+class StrongValue {
+   public:
     using value_type = T;
     constexpr StrongValue() noexcept = default;
     explicit constexpr StrongValue(T value) noexcept : value_(value) {}
@@ -21,7 +22,7 @@ template <class Tag, class T = std::uint64_t> class StrongValue {
         return a.value_ < b.value_;
     }
 
-  private:
+   private:
     T value_{};
 };
 struct ParticipantIdTag;
@@ -57,11 +58,12 @@ struct TimeStamp {
     std::uint64_t window{}, substep{}, stage{};
     friend constexpr bool operator==(const TimeStamp&, const TimeStamp&) = default;
 };
-} // namespace nexora
+}  // namespace nexora
 namespace std {
-template <class Tag, class T> struct hash<nexora::StrongValue<Tag, T>> {
+template <class Tag, class T>
+struct hash<nexora::StrongValue<Tag, T>> {
     size_t operator()(nexora::StrongValue<Tag, T> v) const noexcept {
         return hash<T>{}(v.value());
     }
 };
-} // namespace std
+}  // namespace std

@@ -1,9 +1,8 @@
 #pragma once
 
-#include <nexora/participant/ParticipantIF.hpp>
-
 #include <cstddef>
 #include <cstdint>
+#include <nexora/participant/ParticipantIF.hpp>
 #include <span>
 
 namespace nexora {
@@ -25,7 +24,7 @@ struct TimeState {
  * time via @ref time. Reentrant lifecycle calls return `StatusCode::invalid_state`.
  */
 class Simulation {
-  public:
+   public:
     /** @brief Set the participant and starting clock for a simulation.
      * @param participant The caller-owned participant to advance.
      * @param initial_time The initial absolute time. @ref initialize requires a finite value.
@@ -74,7 +73,7 @@ class Simulation {
         return time_;
     }
 
-  private:
+   private:
     enum class Phase { created, ready, failed, finalized };
     Status run_schedule(std::span<const double> steps, std::size_t repetitions);
 
@@ -86,4 +85,4 @@ class Simulation {
     TimeState time_;
 };
 
-} // namespace nexora
+}  // namespace nexora

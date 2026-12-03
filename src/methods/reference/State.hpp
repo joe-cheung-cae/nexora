@@ -56,7 +56,7 @@ class Snapshot {
     // Declared before native Views, so their grants and reservations release last.
     std::shared_ptr<const Grants> grants_;
 
-  public:
+   public:
     Snapshot() = default;
     Snapshot(const Snapshot&) = default;
     Snapshot(Snapshot&&) noexcept = default;
@@ -78,7 +78,7 @@ class Snapshot {
         return q_descriptor_;
     }
 
-  private:
+   private:
     friend class Participant;
     friend class State;
     struct Grants {
@@ -99,7 +99,7 @@ class Snapshot {
 };
 
 class State {
-  public:
+   public:
     explicit State(Config config = {});
     State(const State&) = delete;
     State& operator=(const State&) = delete;
@@ -109,7 +109,7 @@ class State {
         return config_.lambda;
     }
 
-  private:
+   private:
     friend class Participant;
 
     enum class Phase { created, initialized, finalized };
@@ -118,9 +118,8 @@ class State {
     void initialize(double time, const Kokkos::Serial& exec);
     void cancel_initialization() noexcept;
     void finish_initialization() noexcept;
-    static Status evaluate(const Kokkos::Serial& exec, real factor,
-                           const ConstValues& x, const ConstValues& q,
-                           const Values& next_x, const Values& next_q,
+    static Status evaluate(const Kokkos::Serial& exec, real factor, const ConstValues& x,
+                           const ConstValues& q, const Values& next_x, const Values& next_q,
                            const History& history, std::uint64_t sequence);
     Status finalize();
     Snapshot snapshot() const;
@@ -137,4 +136,4 @@ class State {
     double time_ = 0.0;
     std::uint64_t version_ = 0;
 };
-} // namespace nexora::reference
+}  // namespace nexora::reference

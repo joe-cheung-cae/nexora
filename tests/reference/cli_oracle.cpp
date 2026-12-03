@@ -1,12 +1,11 @@
 #include <Kokkos_Core.hpp>
-#include <nexora/simulation/Simulation.hpp>
-#include <participants/reference/Participant.hpp>
-
 #include <array>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <nexora/simulation/Simulation.hpp>
+#include <participants/reference/Participant.hpp>
 #include <stdexcept>
 
 namespace {
@@ -69,7 +68,7 @@ void run_oracle() {
     require(simulation.finalize().ok(), "oracle finalize failed");
 }
 
-} // namespace
+}  // namespace
 
 int main() {
     try {

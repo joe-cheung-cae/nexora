@@ -1,13 +1,12 @@
-#include <fixed_csr/Participant.hpp>
-
 #include <array>
 #include <cmath>
 #include <data/CsrAdjacency.hpp>
 #include <data/FieldIssuer.hpp>
 #include <exception>
+#include <fixed_csr/Density.hpp>
+#include <fixed_csr/Participant.hpp>
 #include <initializer_list>
 #include <limits>
-#include <fixed_csr/Density.hpp>
 #include <new>
 #include <string>
 #include <unordered_map>
@@ -16,20 +15,22 @@
 
 namespace nexora::sph_fixture {
 namespace {
+using detail::checked_csr_capacity;
 using detail::CsrAdjacency;
 using detail::EntityOrder;
 using detail::FieldAxis;
 using detail::FieldIssuer;
 using detail::ResourceBudget;
-using detail::checked_csr_capacity;
 using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
-template <class T> using View = Kokkos::View<T*, Kokkos::HostSpace>;
+template <class T>
+using View = Kokkos::View<T*, Kokkos::HostSpace>;
 
 struct Failure {
     Status status;
 };
 
-template <class T> T require(Result<T> result) {
+template <class T>
+T require(Result<T> result) {
     if (!result.ok())
         throw Failure{result.status()};
     return std::move(result).value();
@@ -49,7 +50,8 @@ ResourceBudget::Ticket reserve_layout(const ResourceBudget& budget, std::size_t 
                                       std::size_t columns, std::size_t csr_bytes) {
     // checked_csr_capacity bounds both counts to LocalIndex on the 64-bit target.
     const auto row_bytes = rows * (sizeof(std::uint64_t) + sizeof(LocalIndex));
-    const auto column_bytes = columns * (sizeof(std::uint64_t) + 2 * sizeof(real) + 2 * sizeof(std::uint8_t));
+    const auto column_bytes =
+        columns * (sizeof(std::uint64_t) + 2 * sizeof(real) + 2 * sizeof(std::uint8_t));
     return require(budget.reserve(payload_bytes({row_bytes, column_bytes, csr_bytes})));
 }
 
@@ -60,8 +62,8 @@ View<T> allocate(const Kokkos::Serial& exec, const char* label, std::size_t size
 
 template <class T>
 View<T> copy_input(const Kokkos::Serial& exec, const char* label, const std::vector<T>& input) {
-    using Unmanaged = Kokkos::View<const T*, Kokkos::HostSpace,
-                                   Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+    using Unmanaged =
+        Kokkos::View<const T*, Kokkos::HostSpace, Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
     auto view = allocate<T>(exec, label, input.size());
     Kokkos::deep_copy(exec, view, Unmanaged(input.data(), input.size()));
     return view;
@@ -87,17 +89,19 @@ FieldDescriptor density_field(FieldAccess access) {
                  MeasureSemantics::density);
 }
 
-ReadField<ConstView<real>> bind_read(ConstView<real> view, FieldDescriptor field, FieldStamp stamp) {
+ReadField<ConstView<real>> bind_read(ConstView<real> view, FieldDescriptor field,
+                                     FieldStamp stamp) {
     stamp.storage_incarnation = 0;
     auto issuer = require(FieldIssuer::create_at_validated_time(view, stamp));
     const std::array axes{FieldAxis{view.extent(0)}};
-    return require(issuer.read(view, field, issuer.stamp(), {field.association, field.units, axes}));
+    return require(
+        issuer.read(view, field, issuer.stamp(), {field.association, field.units, axes}));
 }
 
 // The supplied fixed graph defines neighborhood membership. Validate its
 // entries and ownership without running an all-pairs neighbor search.
 Result<View<LocalIndex>> check_neighborhood(const Kokkos::Serial& exec, const Config& config,
-                                          const CsrAdjacency& adjacency) {
+                                            const CsrAdjacency& adjacency) {
     const auto count = config.column_ids.size();
     const auto rows = config.row_ids.size();
     std::unordered_map<GlobalEntityId, LocalIndex> sources;
@@ -106,7 +110,8 @@ Result<View<LocalIndex>> check_neighborhood(const Kokkos::Serial& exec, const Co
     for (std::size_t i = 0; i < count; ++i) {
         if (!std::isfinite(config.positions[i]) || !std::isfinite(config.masses[i]) ||
             config.masses[i] <= real{0} || config.ghost[i] > 1 || config.boundary[i] > 1)
-            return Status{StatusCode::invalid_argument, "invalid SPH source position, mass or flag"};
+            return Status{StatusCode::invalid_argument,
+                          "invalid SPH source position, mass or flag"};
         sources.emplace(config.column_ids[i], static_cast<LocalIndex>(i));
         owned += config.ghost[i] == 0;
     }
@@ -132,11 +137,12 @@ Result<View<LocalIndex>> check_neighborhood(const Kokkos::Serial& exec, const Co
             const auto column = indices(edge);
             if (column == self(row) || last_row[column] == row ||
                 !within_support(config.positions[self(row)], config.positions[column]))
-                return Status{StatusCode::invalid_argument, "SPH neighbor is self, duplicate or outside support"};
+                return Status{StatusCode::invalid_argument,
+                              "SPH neighbor is self, duplicate or outside support"};
             last_row[column] = row;
             const auto neighbor = row_by_column[column];
             if (neighbor == rows)
-                continue; // A ghost does not have a destination row.
+                continue;  // A ghost does not have a destination row.
             if (row < neighbor) {
                 unmatched.insert((static_cast<std::uint64_t>(row) << 32) | neighbor);
             } else if (!unmatched.erase((static_cast<std::uint64_t>(neighbor) << 32) | row)) {
@@ -149,18 +155,25 @@ Result<View<LocalIndex>> check_neighborhood(const Kokkos::Serial& exec, const Co
     return self;
 }
 
-} // namespace
+}  // namespace
 
 Snapshot::Geometry::Geometry(ResourceBudget::Ticket reservation, CsrAdjacency graph,
                              ConstView<LocalIndex> self_columns, ConstView<real> positions,
                              ConstView<real> masses, ConstView<std::uint8_t> is_ghost,
                              ConstView<std::uint8_t> is_boundary, const FieldStamp& stamp)
-    : budget(std::move(reservation)), adjacency(std::move(graph)), self(std::move(self_columns)),
-      x(bind_read(positions, field(FieldId{1}, "position", "sph_sources", "m", FieldAccess::read,
-                                   FieldOwnership::replicated, MeasureSemantics::point_value), stamp)),
-      mass(bind_read(masses, field(FieldId{2}, "mass", "sph_sources", "kg", FieldAccess::read,
-                                   FieldOwnership::replicated, MeasureSemantics::point_value), stamp)),
-      ghost(std::move(is_ghost)), boundary(std::move(is_boundary)) {}
+    : budget(std::move(reservation)),
+      adjacency(std::move(graph)),
+      self(std::move(self_columns)),
+      x(bind_read(positions,
+                  field(FieldId{1}, "position", "sph_sources", "m", FieldAccess::read,
+                        FieldOwnership::replicated, MeasureSemantics::point_value),
+                  stamp)),
+      mass(bind_read(masses,
+                     field(FieldId{2}, "mass", "sph_sources", "kg", FieldAccess::read,
+                           FieldOwnership::replicated, MeasureSemantics::point_value),
+                     stamp)),
+      ghost(std::move(is_ghost)),
+      boundary(std::move(is_boundary)) {}
 
 struct Snapshot::Density {
     ResourceBudget::Ticket budget;
@@ -180,14 +193,30 @@ Snapshot& Snapshot::operator=(Snapshot other) noexcept {
     return *this;
 }
 
-std::size_t Snapshot::row_count() const { return geometry_ ? geometry_->adjacency.rows().size() : 0; }
-std::size_t Snapshot::column_count() const { return geometry_ ? geometry_->adjacency.columns().size() : 0; }
-std::size_t Snapshot::edge_count() const { return geometry_ ? geometry_->adjacency.indices().extent(0) : 0; }
-Offset Snapshot::offset(std::size_t i) const { return geometry_->adjacency.offset_at(i); }
-LocalIndex Snapshot::index(std::size_t i) const { return geometry_->adjacency.index_at(i); }
-std::uint8_t Snapshot::ghost(std::size_t i) const { return geometry_->ghost(i); }
-std::uint8_t Snapshot::boundary(std::size_t i) const { return geometry_->boundary(i); }
-real Snapshot::density(std::size_t i) const { return density_->values(i); }
+std::size_t Snapshot::row_count() const {
+    return geometry_ ? geometry_->adjacency.rows().size() : 0;
+}
+std::size_t Snapshot::column_count() const {
+    return geometry_ ? geometry_->adjacency.columns().size() : 0;
+}
+std::size_t Snapshot::edge_count() const {
+    return geometry_ ? geometry_->adjacency.indices().extent(0) : 0;
+}
+Offset Snapshot::offset(std::size_t i) const {
+    return geometry_->adjacency.offset_at(i);
+}
+LocalIndex Snapshot::index(std::size_t i) const {
+    return geometry_->adjacency.index_at(i);
+}
+std::uint8_t Snapshot::ghost(std::size_t i) const {
+    return geometry_->ghost(i);
+}
+std::uint8_t Snapshot::boundary(std::size_t i) const {
+    return geometry_->boundary(i);
+}
+real Snapshot::density(std::size_t i) const {
+    return density_->values(i);
+}
 
 Snapshot Participant::layout_snapshot(const std::shared_ptr<const Geometry>& geometry) {
     Snapshot result;
@@ -208,11 +237,12 @@ Status Participant::initialize(double initial_time) {
 
 Status Participant::initialize_at_finite_time(double initial_time) {
     if (accepted_ || finalized_ || !Kokkos::is_initialized())
-        return {StatusCode::invalid_state, "SPH initialization requires a new participant and active Kokkos"};
+        return {StatusCode::invalid_state,
+                "SPH initialization requires a new participant and active Kokkos"};
     const auto count = config_.column_ids.size();
-    if (config_.row_ids.empty() ||
-        config_.positions.size() != count || config_.masses.size() != count ||
-        config_.ghost.size() != count || config_.boundary.size() != count)
+    if (config_.row_ids.empty() || config_.positions.size() != count ||
+        config_.masses.size() != count || config_.ghost.size() != count ||
+        config_.boundary.size() != count)
         return {StatusCode::invalid_argument, "invalid SPH initial field extents"};
     try {
         const auto rows_count = config_.row_ids.size();
@@ -226,20 +256,22 @@ Status Participant::initialize_at_finite_time(double initial_time) {
         stamp.accepted = true;
         stamp.time.physical_time = stamp.valid_from = stamp.valid_until = initial_time;
         const auto& exec = exec_.emplace();
-        const auto rows = require(EntityOrder::create(
-            exec, {DomainId{1}, Association::particle, "sph_owned"}, stamp.layout, config_.row_ids));
-        const auto columns = require(EntityOrder::create(
-            exec, {DomainId{1}, Association::particle, "sph_sources"}, stamp.layout, config_.column_ids));
-        auto adjacency = require(CsrAdjacency::create(
-            exec, rows, columns, stamp.topology, config_.offsets, config_.indices));
+        const auto rows =
+            require(EntityOrder::create(exec, {DomainId{1}, Association::particle, "sph_owned"},
+                                        stamp.layout, config_.row_ids));
+        const auto columns =
+            require(EntityOrder::create(exec, {DomainId{1}, Association::particle, "sph_sources"},
+                                        stamp.layout, config_.column_ids));
+        auto adjacency = require(CsrAdjacency::create(exec, rows, columns, stamp.topology,
+                                                      config_.offsets, config_.indices));
         auto self = require(check_neighborhood(exec, config_, adjacency));
         auto positions = copy_input(exec, "sph.positions", config_.positions);
         auto masses = copy_input(exec, "sph.masses", config_.masses);
         auto ghost = copy_input(exec, "sph.ghost", config_.ghost);
         auto boundary = copy_input(exec, "sph.boundary", config_.boundary);
         exec.fence("SPH initial fields ready");
-        auto geometry = std::make_shared<Geometry>(reservation, std::move(adjacency), self, positions, masses,
-                                                   ghost, boundary, stamp);
+        auto geometry = std::make_shared<Geometry>(reservation, std::move(adjacency), self,
+                                                   positions, masses, ghost, boundary, stamp);
         accepted_ = layout_snapshot(geometry);
         config_ = {};
         return {};
@@ -273,12 +305,13 @@ Status Participant::do_step(const TimeInterval& interval) {
             write_stamp.accepted = false;
             auto issuer = require(FieldIssuer::create_at_validated_time(values, write_stamp));
             const std::array axes{FieldAxis{count}};
-            const auto write = require(issuer.write(values, density_field(FieldAccess::overwrite),
-                                                    issuer.stamp(), {Association::particle, "kg/m", axes},
-                                                    FieldAccess::overwrite));
+            const auto write = require(
+                issuer.write(values, density_field(FieldAccess::overwrite), issuer.stamp(),
+                             {Association::particle, "kg/m", axes}, FieldAccess::overwrite));
             const auto& geometry = *accepted_->geometry_;
-            const DensityInput input{geometry.x.view(), geometry.mass.view(), geometry.adjacency.offsets(),
-                                     geometry.adjacency.indices(), geometry.self};
+            const DensityInput input{geometry.x.view(), geometry.mass.view(),
+                                     geometry.adjacency.offsets(), geometry.adjacency.indices(),
+                                     geometry.self};
             sum = require(evaluate_density(*exec_, input, write.view()));
         }
         auto candidate = layout_snapshot(accepted_->geometry_);
@@ -310,7 +343,8 @@ Status Participant::finalize() {
 }
 
 Status Participant::reorder(std::span<const GlobalEntityId> row_ids,
-                            std::span<const GlobalEntityId> column_ids, const FieldStamp& expected) {
+                            std::span<const GlobalEntityId> column_ids,
+                            const FieldStamp& expected) {
     if (!accepted_ || accepted_->stamp != expected)
         return {StatusCode::invalid_state, "SPH reorder requires the current accepted layout"};
     // Charge the previous storage until the last local View used for reordering is released.
@@ -318,7 +352,8 @@ Status Participant::reorder(std::span<const GlobalEntityId> row_ids,
     const auto& old_geometry = *previous.geometry_;
     const auto& before = old_geometry.adjacency;
     if (row_ids.size() != before.rows().size() || column_ids.size() != before.columns().size())
-        return {StatusCode::invalid_argument, "SPH reorder requires unchanged row and column counts"};
+        return {StatusCode::invalid_argument,
+                "SPH reorder requires unchanged row and column counts"};
     try {
         auto stamp = previous.stamp;
         stamp.layout = require(detail::checked_next_version(stamp.layout));
@@ -334,13 +369,13 @@ Status Participant::reorder(std::span<const GlobalEntityId> row_ids,
         if (has_density)
             density_ticket = require(budget_.reserve(count * sizeof(real)));
         // The two maps per axis are temporary. The new CSR belongs to the layout ticket.
-        const auto scratch_reservation = require(budget_.reserve(payload_bytes({
-            count * (2 * sizeof(LocalIndex)), sources * (2 * sizeof(LocalIndex))})));
+        const auto scratch_reservation = require(budget_.reserve(
+            payload_bytes({count * (2 * sizeof(LocalIndex)), sources * (2 * sizeof(LocalIndex))})));
 
-        const auto rows = require(EntityOrder::create(exec, before.rows().entity_namespace(),
-                                                       stamp.layout, row_ids));
+        const auto rows = require(
+            EntityOrder::create(exec, before.rows().entity_namespace(), stamp.layout, row_ids));
         const auto columns = require(EntityOrder::create(exec, before.columns().entity_namespace(),
-                                                          stamp.layout, column_ids));
+                                                         stamp.layout, column_ids));
         auto reordered = require(before.reorder(exec, rows, columns));
         const auto row_forward = reordered.rows.new_to_old();
         const auto column_forward = reordered.columns.new_to_old();
@@ -359,24 +394,24 @@ Status Participant::reorder(std::span<const GlobalEntityId> row_ids,
         auto self = allocate<LocalIndex>(exec, "sph.reorder.self_columns", count);
         auto density = has_density ? allocate<real>(exec, "sph.reorder.density", count) : Values{};
 
-        Kokkos::parallel_for("sph reorder sources", Policy(exec, 0, columns.size()),
-                             KOKKOS_LAMBDA(std::size_t i) {
-            const auto from = column_forward(i);
-            positions(i) = old_positions(from);
-            masses(i) = old_masses(from);
-            ghost(i) = old_ghost(from);
-            boundary(i) = old_boundary(from);
-        });
-        Kokkos::parallel_for("sph reorder owned fields", Policy(exec, 0, count),
-                             KOKKOS_LAMBDA(std::size_t i) {
-            const auto from = row_forward(i);
-            self(i) = column_inverse(old_self(from));
-            if (has_density)
-                density(i) = old_density(from);
-        });
+        Kokkos::parallel_for(
+            "sph reorder sources", Policy(exec, 0, columns.size()), KOKKOS_LAMBDA(std::size_t i) {
+                const auto from = column_forward(i);
+                positions(i) = old_positions(from);
+                masses(i) = old_masses(from);
+                ghost(i) = old_ghost(from);
+                boundary(i) = old_boundary(from);
+            });
+        Kokkos::parallel_for(
+            "sph reorder owned fields", Policy(exec, 0, count), KOKKOS_LAMBDA(std::size_t i) {
+                const auto from = row_forward(i);
+                self(i) = column_inverse(old_self(from));
+                if (has_density)
+                    density(i) = old_density(from);
+            });
         exec.fence("SPH reordered fields ready");
-        auto geometry = std::make_shared<Geometry>(reservation, std::move(reordered.adjacency), self, positions, masses,
-                                                   ghost, boundary, stamp);
+        auto geometry = std::make_shared<Geometry>(reservation, std::move(reordered.adjacency),
+                                                   self, positions, masses, ghost, boundary, stamp);
         auto snapshot = layout_snapshot(geometry);
         if (has_density) {
             auto grant = bind_read(density, density_field(FieldAccess::read), stamp);
@@ -408,4 +443,4 @@ Result<Snapshot> Participant::snapshot() const {
     return result;
 }
 
-} // namespace nexora::sph_fixture
+}  // namespace nexora::sph_fixture
