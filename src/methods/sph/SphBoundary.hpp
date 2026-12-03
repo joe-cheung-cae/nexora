@@ -10,6 +10,7 @@
 
 namespace nexora::sph {
 
+template <class ExecutionSpace>
 class WcsphStep3D;
 
 /// @brief Same-length host input columns for one fixed or moving wall group.
@@ -62,16 +63,18 @@ class SolidWallBoundary3D {
 
    private:
     /// Only the step owner constructs reference records from caller input.
+    template <class>
     friend class ::nexora::sph::WcsphStep3D;
-    /// Capture ID-sorted reference records from the input views on the Serial instance.
+    /// Capture ID-sorted reference records from the input views on the CPU instance.
     /// Reject mismatched extents, missing storage and nonfinite moving reference coordinates.
     /// The initial grid validates masses, fixed coordinates and uniqueness across all groups.
     /// Moving coordinates are checked here because they enter trajectory arithmetic first.
-    /// @param exec Active Kokkos Serial execution instance.
+    /// @param exec Active Kokkos CPU execution instance, completed before host reference access.
     /// @param input Reference particle columns captured for solver assembly.
     /// @param moving Whether to check the reference coordinates before trajectory use.
     /// @return The captured reference view, or `StatusCode::invalid_argument` for invalid input.
-    static Result<ParticleView> capture_for_grid(const Kokkos::Serial& exec,
+    template <class ExecutionSpace>
+    static Result<ParticleView> capture_for_grid(const ExecutionSpace& exec,
                                                  const FixedWallParticles3D& input, bool moving);
     ParticleView particles_;  ///< Retained reference records in ascending ID order.
 };

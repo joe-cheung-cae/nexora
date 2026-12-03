@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25.2)
 
-foreach(required IN ITEMS cli oracle fixture_dir scratch expected_precision)
+foreach(required IN ITEMS cli oracle fixture_dir scratch expected_precision expected_default_space)
     if(NOT DEFINED ${required})
         message(FATAL_ERROR "RunCliSuite.cmake requires -D${required}=...")
     endif()
@@ -57,6 +57,17 @@ foreach(field IN ITEMS "built=true" "available=true" "participant=reference"
         message(FATAL_ERROR "CLI plan omits '${field}'.\n${plan_stdout}")
     endif()
 endforeach()
+set(expected_devices SERIAL)
+if(expected_default_space STREQUAL "OpenMP")
+    set(expected_devices "OPENMP;SERIAL")
+elseif(expected_default_space STREQUAL "Cuda")
+    set(expected_devices "CUDA;SERIAL")
+endif()
+if(NOT expected_default_space STREQUAL "Serial")
+    if(NOT plan_stdout MATCHES "(^|\n)validated=false(\n|$)" OR NOT plan_stdout MATCHES "validation_evidence=none")
+        message(FATAL_ERROR "Candidate package must report an unqualified Reference profile.\n${plan_stdout}")
+    endif()
+endif()
 set(run_command run)
 if(plan_stdout MATCHES "(^|\n)validated=false(\n|$)")
     run_cli(refused run "${valid_case}")
@@ -205,6 +216,11 @@ endif()
 execute_process(COMMAND "${cli}" inspect-build RESULT_VARIABLE build_result
     OUTPUT_VARIABLE build_stdout ERROR_VARIABLE build_stderr)
 if(NOT build_result STREQUAL "0" OR NOT build_stdout MATCHES "project=Nexora"
-   OR NOT build_stdout MATCHES "kokkos_execution_space=Serial")
+   OR NOT build_stdout MATCHES "kokkos_execution_space=${expected_default_space}\n"
+   OR NOT build_stdout MATCHES "kokkos_devices=${expected_devices}\n"
+   OR NOT build_stdout MATCHES "reference_execution_space=Serial\n")
     message(FATAL_ERROR "Existing inspect-build diagnostic failed.\n${build_stdout}\n${build_stderr}")
+endif()
+if(expected_default_space STREQUAL "Cuda" AND NOT build_stdout MATCHES "cuda_architectures=[0-9]+\n")
+    message(FATAL_ERROR "CUDA architecture missing from inspect-build.\n${build_stdout}")
 endif()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Provision and validate the locked Nexora Serial build with local inputs."""
+"""Provision and validate the locked Nexora CPU build with local inputs."""
 
 import argparse
 import errno
@@ -34,13 +34,17 @@ COMMON_OPTIONS = [
     "-DCMAKE_CXX_STANDARD_REQUIRED=ON", "-DCMAKE_CXX_EXTENSIONS=OFF",
     "-DCMAKE_INSTALL_LIBDIR=lib", "-DBUILD_SHARED_LIBS=OFF",
 ]
-KOKKOS_OPTIONS = [
-    "-DKokkos_ENABLE_SERIAL=ON",
-    *[f"-DKokkos_ENABLE_{option}=OFF" for option in (
-        "OPENMP", "THREADS", "HPX", "OPENACC", "CUDA", "HIP", "SYCL", "NEXTSILICON",
-        "TESTS", "EXAMPLES", "BENCHMARKS",
-    )],
-]
+
+
+def kokkos_options(openmp):
+    return [
+        "-DKokkos_ENABLE_SERIAL=ON",
+        f"-DKokkos_ENABLE_OPENMP={'ON' if openmp else 'OFF'}",
+        *[f"-DKokkos_ENABLE_{option}=OFF" for option in (
+            "THREADS", "HPX", "OPENACC", "CUDA", "HIP", "SYCL", "NEXTSILICON",
+            "TESTS", "EXAMPLES", "BENCHMARKS",
+        )],
+    ]
 
 
 def now():
@@ -116,7 +120,7 @@ def identity(args):
                 "CL", "_CL_", "INCLUDE", "LIB", "LIBPATH",
             ) if name in os.environ
         },
-        "options": COMMON_OPTIONS + KOKKOS_OPTIONS,
+        "options": COMMON_OPTIONS + kokkos_options(args.openmp),
         "source": {"version": VERSION, "commit": REVISION, "archive": RELEASE + ARCHIVE,
                    "sha256": SHA256, "license": "Apache-2.0 WITH LLVM-exception",
                    "patches": []},
@@ -131,7 +135,7 @@ def toolchain_options(profile):
     ]
 
 
-def installed_files(prefix):
+def installed_files(prefix, profile):
     libs = [path for path in (prefix / "lib").iterdir()
             if path.is_file() and path.suffix in (".a", ".lib")]
     if not any(path.stem in ("libkokkoscore", "kokkoscore") for path in libs):
@@ -141,8 +145,13 @@ def installed_files(prefix):
     if not all((config / name).is_file() for name in required):
         raise RuntimeError(f"incomplete Kokkos package config in {config}")
     exported = (config / "KokkosConfigCommon.cmake").read_text(encoding="utf-8").splitlines()
-    if "set(Kokkos_DEVICES SERIAL)" not in exported or "set(Kokkos_CXX_STANDARD 20)" not in exported:
-        raise RuntimeError(f"expected exported Kokkos Serial-only C++20 metadata in {config}")
+    expected = {"SERIAL"}
+    if "-DKokkos_ENABLE_OPENMP=ON" in profile["options"]:
+        expected.add("OPENMP")
+    devices = next((line.removeprefix("set(Kokkos_DEVICES ").removesuffix(")")
+                    for line in exported if line.startswith("set(Kokkos_DEVICES ")), "")
+    if set(devices.upper().replace(";", " ").split()) != expected or "set(Kokkos_CXX_STANDARD 20)" not in exported:
+        raise RuntimeError(f"expected exported Kokkos devices {sorted(expected)} and C++20 in {config}")
     if "set(Kokkos_COMPILE_LANGUAGE CXX)" not in (
         config / "KokkosConfig.cmake"
     ).read_text(encoding="utf-8").splitlines():
@@ -164,7 +173,7 @@ def verify_kokkos(prefix, profile, logs):
     manifest = json.loads((prefix / MANIFEST).read_text(encoding="utf-8"))
     if any(manifest.get(key) != value for key, value in profile.items()):
         raise RuntimeError(f"Kokkos installation does not match this runner profile: {prefix}")
-    if manifest.get("installed_files") != installed_files(prefix):
+    if manifest.get("installed_files") != installed_files(prefix, profile):
         raise RuntimeError(f"Kokkos installation digests differ from the manifest: {prefix}")
     write_json(logs / MANIFEST, manifest)
 
@@ -208,7 +217,7 @@ def provision(args, profile):
         source = unpacked / f"kokkos-{VERSION}"
         build = scratch / "build"
         command(["cmake", "-S", source, "-B", build, *toolchain_options(profile),
-                 *KOKKOS_OPTIONS, f"-DCMAKE_INSTALL_PREFIX={prefix.as_posix()}"], log)
+                 *kokkos_options(args.openmp), f"-DCMAKE_INSTALL_PREFIX={prefix.as_posix()}"], log)
         command(["cmake", "--build", build, "--parallel", args.jobs], log)
         staged = scratch / "install"
         command(["cmake", "--install", build, "--prefix", staged], log)
@@ -218,7 +227,7 @@ def provision(args, profile):
             shutil.copyfile(source / name, notices / name)
         if checksums.is_file():
             shutil.copyfile(checksums, notices / checksums.name)
-        profile["installed_files"] = installed_files(staged)
+        profile["installed_files"] = installed_files(staged, profile)
         profile["provisioned_at"] = now()
         write_json(staged / MANIFEST, profile)
         staged.rename(prefix)
@@ -522,7 +531,12 @@ def verify_precision(args, profile, precision):
     command([*ctest, "--label-exclude", "^package$", "--output-junit", logs / "ctest.xml"],
             logs / "ctest.log")
     mpi_test = "nexora_mpi_smoke" if args.mpi else "nexora_cli_mpi_disabled"
+    openmp_tests = ["nexora_sph_cell_grid_openmp_1", "nexora_sph_cell_grid_openmp_4",
+                    "nexora_sph_tests.SphWallBackend.OpenMPSharedSlotsAndGroupCache",
+                    "nexora_sph_tests.SphWallBackend.OpenMPNoContributingGroup"] if args.openmp else []
     check_ctest(logs / "ctest.xml", [
+        *openmp_tests,
+        "nexora_kokkos_tests.KokkosViews.ValidatesManagedViewsAndStridedSubviews",
         "nexora_embedded_reference_profile",
         "nexora_sph_tank_trajectory_outputs",
         "nexora_solver_error_tests.SolverErrors.ReportsTheThrowAndRequireCallSitesInDiagnosticBuilds",
@@ -657,6 +671,7 @@ def verify(args, profile):
     verify_gtest(args.gtest_prefix, profile, logs)
     evidence = {"started": now(), "platform": platform.platform(),
                 "runner_image": os.environ.get("ImageVersion"), "jobs": args.jobs,
+                "kokkos_devices": ["OPENMP", "SERIAL"] if args.openmp else ["SERIAL"],
                 "mpi": args.mpi, "profiles": {}, "measurements": {}}
     try:
         if args.require_network_blocked:
@@ -696,7 +711,7 @@ def verify(args, profile):
             if not blocked:
                 raise RuntimeError("network isolation could not be verified after validation")
         if any(status != "passed" for status in evidence["profiles"].values()):
-            raise RuntimeError(f"Serial validation failed; see {logs}")
+            raise RuntimeError(f"CPU validation failed; see {logs}")
     finally:
         evidence["finished"] = now()
         write_json(logs / f"validation-{args.config.lower()}.json", evidence)
@@ -704,6 +719,7 @@ def verify(args, profile):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--openmp", action="store_true", help="require the OpenMP + Serial Kokkos profile")
     parser.add_argument("--cc", required=True)
     parser.add_argument("--cxx", required=True)
     parser.add_argument("--config", choices=("Debug", "Release", "RelWithDebInfo"), required=True)

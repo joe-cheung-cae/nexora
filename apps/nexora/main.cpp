@@ -46,13 +46,19 @@ void inspect_build() {
               << "cxx_language=" << cxx_language << '\n'
               << "cmake_version=" << cmake_version << '\n'
               << "configuration=" << NEXORA_CONFIGURATION << '\n'
+#ifdef KOKKOS_ENABLE_OPENMP
+              << "cpu_execution=kokkos_openmp,kokkos_serial\n"
+#else
               << "cpu_execution=kokkos_serial\n"
+#endif
+              << "reference_execution_space=Serial\n"
+              << "kokkos_devices=" << kokkos_devices << '\n'
               << "kokkos_version=" << KOKKOS_VERSION_MAJOR << '.' << KOKKOS_VERSION_MINOR << '.'
               << KOKKOS_VERSION_PATCH << '\n'
               << "kokkos_execution_space=" << Kokkos::DefaultExecutionSpace::name() << '\n'
               << "cuda_smoke=" << (NEXORA_HAS_CUDA ? "on" : "off") << '\n'
               << "mpi_smoke=" << (NEXORA_HAS_MPI ? "on" : "off") << '\n';
-#if NEXORA_HAS_CUDA
+#ifdef KOKKOS_ENABLE_CUDA
     std::cout << "cuda_architectures=" << cuda_architectures << '\n';
 #endif
 }

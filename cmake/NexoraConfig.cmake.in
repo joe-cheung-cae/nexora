@@ -1,20 +1,26 @@
 @PACKAGE_INIT@
 
 if(DEFINED NEXORA_GPU_BACKEND)
-    message(FATAL_ERROR "NEXORA_GPU_BACKEND was removed; select a verified local Kokkos package with Kokkos_DIR. This slice supports Serial only.")
+    message(FATAL_ERROR "NEXORA_GPU_BACKEND was removed; select a verified local Kokkos package with Kokkos_DIR.")
 endif()
 
 include(CMakeFindDependencyMacro)
 set(Kokkos_LAUNCH_COMPILER OFF)
 find_dependency(Kokkos @nexora_kokkos_version@ EXACT CONFIG)
 include("${CMAKE_CURRENT_LIST_DIR}/NexoraKokkos.cmake")
-nexora_validate_kokkos()
 # Match the build's compiler and Kokkos settings before importing the compiled Nexora targets.
 if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "@CMAKE_CXX_COMPILER_ID@"
    OR NOT CMAKE_CXX_COMPILER_VERSION VERSION_EQUAL "@CMAKE_CXX_COMPILER_VERSION@")
     message(FATAL_ERROR "This Nexora installation requires @CMAKE_CXX_COMPILER_ID@ @CMAKE_CXX_COMPILER_VERSION@; select the matching compiler and Kokkos package.")
 endif()
 block(SCOPE_FOR VARIABLES)
+    nexora_validate_kokkos()
+    if(NOT nexora_kokkos_devices STREQUAL "@nexora_kokkos_devices@")
+        message(FATAL_ERROR "Nexora requires the installed Kokkos device set '@nexora_kokkos_devices@', found '${nexora_kokkos_devices}'.")
+    endif()
+    if("CUDA" IN_LIST nexora_kokkos_devices AND NOT nexora_cuda_toolchain STREQUAL "@nexora_cuda_toolchain@")
+        message(FATAL_ERROR "The CUDA installation requires the matching wrapper, host, NVCC and architecture.")
+    endif()
     foreach(property IN ITEMS ARCH OPTIONS TPLS)
         if(property STREQUAL "ARCH")
             set(expected "@Kokkos_ARCH@")
@@ -31,6 +37,9 @@ block(SCOPE_FOR VARIABLES)
         endif()
     endforeach()
 endblock()
+if("@nexora_kokkos_devices@" STREQUAL "CUDA;SERIAL")
+    nexora_pin_cuda_environment()
+endif()
 
 # A consumer inherits the installed scalar type unless it explicitly requests a profile.
 if(DEFINED NEXORA_ENABLE_DOUBLE_PRECISION)

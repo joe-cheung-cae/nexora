@@ -58,6 +58,45 @@ FieldStamp trial_stamp() {
     return stamp;
 }
 
+#ifdef KOKKOS_ENABLE_CUDA
+void write_cuda_field(const Kokkos::Cuda& exec,
+                      const Kokkos::View<real*, Kokkos::CudaSpace>& field) {
+    Kokkos::parallel_for(
+        "write leased CUDA field", Kokkos::RangePolicy<Kokkos::Cuda>(exec, 0, 4),
+        KOKKOS_LAMBDA(int i) { field(i) = 2 * i + 1; });
+    exec.fence("complete CUDA field write");
+}
+
+TEST(FieldBinding, CudaFieldChecksTheExecutionSpaceAtIssueAndBind) {
+    Kokkos::Cuda exec;
+    Kokkos::View<real*, Kokkos::CudaSpace> values("device field", 4);
+    const std::array axes{FieldAxis{4, false}};
+    const FieldBindingSpec spec{Association::particle, "m", axes};
+    EXPECT_EQ(FieldIssuer::create_at_validated_time<Kokkos::Serial>(values, trial_stamp())
+                  .status()
+                  .code(),
+              StatusCode::unsupported);
+    auto created = FieldIssuer::create_at_validated_time<Kokkos::Cuda>(values, trial_stamp());
+    ASSERT_TRUE(created.ok()) << created.status().message();
+    auto& issuer = created.value();
+    const auto stamp = issuer.stamp();
+    EXPECT_EQ(issuer.read<Kokkos::Serial>(values, descriptor(), stamp, spec).status().code(),
+              StatusCode::unsupported);
+    {
+        auto write =
+            issuer.write<Kokkos::Cuda>(values, descriptor(), stamp, spec, FieldAccess::overwrite);
+        ASSERT_TRUE(write.ok()) << write.status().message();
+        write_cuda_field(exec, write.value().view());
+    }
+    auto read = issuer.read<Kokkos::Cuda>(values, descriptor(), stamp, spec);
+    ASSERT_TRUE(read.ok()) << read.status().message();
+    const auto host = Kokkos::create_mirror(read.value().view());
+    Kokkos::deep_copy(exec, host, read.value().view());
+    exec.fence("complete CUDA field readback");
+    for (int i = 0; i < 4; ++i) EXPECT_EQ(host(i), 2 * i + 1);
+}
+#endif
+
 TEST(FieldBinding, AccessAndSerialWork) {
     SerialView values("lease values", 4);
     const std::array axes{FieldAxis{4, false}};
@@ -79,18 +118,18 @@ TEST(FieldBinding, AccessAndSerialWork) {
         ASSERT_FALSE(issuer.write(values, accumulation, stamp, spec, FieldAccess::accumulate).ok());
         const auto write = writer.view();
         ASSERT_EQ(write.data(), values.data());
-        Kokkos::parallel_for(
-            "overwrite leased field", Kokkos::RangePolicy<Kokkos::Serial>(exec, 0, 4),
-            KOKKOS_LAMBDA(int index) { write(index) = real{2} * index; });
+        Kokkos::parallel_for("overwrite leased field",
+                             Kokkos::RangePolicy<Kokkos::Serial>(exec, 0, 4),
+                             [=](int index) { write(index) = real{2} * index; });
         exec.fence("overwrite complete");
     }
     {
         auto granted = issuer.write(values, accumulation, stamp, spec, FieldAccess::accumulate);
         ASSERT_TRUE(granted.ok()) << granted.status().message();
         const auto write = granted.value().view();
-        Kokkos::parallel_for(
-            "accumulate leased field", Kokkos::RangePolicy<Kokkos::Serial>(exec, 0, 4),
-            KOKKOS_LAMBDA(int index) { write(index) += real{1}; });
+        Kokkos::parallel_for("accumulate leased field",
+                             Kokkos::RangePolicy<Kokkos::Serial>(exec, 0, 4),
+                             [=](int index) { write(index) += real{1}; });
         exec.fence("accumulation complete");
     }
     {
@@ -110,7 +149,7 @@ TEST(FieldBinding, AccessAndSerialWork) {
         real sum{};
         Kokkos::parallel_reduce(
             "read leased field", Kokkos::RangePolicy<Kokkos::Serial>(exec, 0, 4),
-            KOKKOS_LAMBDA(int index, real& total) { total += read(index); }, sum);
+            [=](int index, real& total) { total += read(index); }, sum);
         exec.fence("read complete");
         ASSERT_EQ(sum, real{16});
     }

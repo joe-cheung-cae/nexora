@@ -139,20 +139,18 @@ Status StructureState::reorder(std::span<const GlobalEntityId> requested) {
         const auto count = accepted_->order.size();
         Values x(Kokkos::view_alloc(exec_, Kokkos::WithoutInitializing, "reorder.x"), count);
         const auto old_x = accepted_->x.grant.view();
-        Kokkos::parallel_for(
-            "structure.gather geometry", Policy(exec_, 0, count),
-            KOKKOS_LAMBDA(std::size_t i) { x(i) = old_x(forward(i)); });
+        Kokkos::parallel_for("structure.gather geometry", Policy(exec_, 0, count),
+                             [=](std::size_t i) { x(i) = old_x(forward(i)); });
 
         Values q(Kokkos::view_alloc(exec_, Kokkos::WithoutInitializing, "reorder.q"), count);
         Values h(Kokkos::view_alloc(exec_, Kokkos::WithoutInitializing, "reorder.history"), count);
         const auto old_q = accepted_->q.grant.view();
         const auto old_h = accepted_->history.grant.view();
-        Kokkos::parallel_for(
-            "structure.gather values and history", Policy(exec_, 0, count),
-            KOKKOS_LAMBDA(std::size_t i) {
-                q(i) = old_q(forward(i));
-                h(i) = old_h(forward(i));
-            });
+        Kokkos::parallel_for("structure.gather values and history", Policy(exec_, 0, count),
+                             [=](std::size_t i) {
+                                 q(i) = old_q(forward(i));
+                                 h(i) = old_h(forward(i));
+                             });
         exec_.fence("structure reordered fields ready");
         // The validated permutation gathers immutable accepted finite fields
         // exactly; no arithmetic can create a new invalid numerical value.

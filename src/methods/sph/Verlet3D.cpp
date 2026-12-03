@@ -1,5 +1,6 @@
 #include "Verlet3D.hpp"
 
+#include <Kokkos_NumericTraits.hpp>
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -8,8 +9,9 @@
 
 namespace nexora::sph {
 namespace {
-/// Sized Serial range for fluid integration and speed reductions.
-using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
+/// Sized execution-space range for fluid integration and speed reductions.
+template <class ExecutionSpace>
+using Policy = Kokkos::RangePolicy<ExecutionSpace, Kokkos::IndexType<std::size_t>>;
 
 /// Admit a finite positive uniform smoothing length.
 Status validate_length(real h) {
@@ -56,22 +58,28 @@ Status check_step(real dt, const std::array<real, 3>& gravity) {
 }
 
 /// Store each representable half kick and drift on owned slots and reduce component failures.
-Status write_kick_drift(const Kokkos::Serial& exec, const CellGrid& accepted,
-                        const Velocity3D::const_type& velocity,
-                        const Acceleration3D::const_type& acceleration, real dt,
-                        const Velocity3D& staged_position, const Velocity3D& half_velocity,
-                        const std::array<real, 3>& gravity) {
+template <class ExecutionSpace>
+Status write_kick_drift(
+    const ExecutionSpace& exec,
+    const BasicCellGrid<typename ExecutionSpace::memory_space>& accepted,
+    const typename BasicVelocity3D<typename ExecutionSpace::memory_space>::const_type& velocity,
+    const typename BasicAcceleration3D<typename ExecutionSpace::memory_space>::const_type&
+        acceleration,
+    real dt, const BasicVelocity3D<typename ExecutionSpace::memory_space>& staged_position,
+    const BasicVelocity3D<typename ExecutionSpace::memory_space>& half_velocity,
+    const std::array<real, 3>& gravity) {
     const auto& position = accepted.fields().position;
     const auto owned = accepted.owned_slots();
-    const Policy rows(exec, 0, owned.extent(0));
+    const Policy<ExecutionSpace> rows(exec, 0, owned.extent(0));
     // Standalone callers receive validated outputs here.
     std::size_t invalid{};
+    const Kokkos::Array<real, 3> body{gravity[0], gravity[1], gravity[2]};
     Kokkos::parallel_reduce(
         "sph.verlet.kick_drift", rows,
-        [&](std::size_t i, std::size_t& errors) {
+        KOKKOS_LAMBDA(std::size_t i, std::size_t & errors) {
             const auto slot = owned(i);
             for (int axis = 0; axis < 3; ++axis) {
-                const real half = Kokkos::fma(real{.5} * dt, acceleration(i, axis) + gravity[axis],
+                const real half = Kokkos::fma(real{.5} * dt, acceleration(i, axis) + body[axis],
                                               velocity(i, axis));
                 if (!Kokkos::isfinite(half)) {
                     ++errors;
@@ -93,27 +101,29 @@ Status write_kick_drift(const Kokkos::Serial& exec, const CellGrid& accepted,
 }
 
 /// Square the three stored real components for the acoustic-limit reduction.
-real speed_squared(const Velocity3D& velocity, std::size_t row) {
+template <class View>
+KOKKOS_INLINE_FUNCTION real speed_squared(const View& velocity, std::size_t row) {
     const real x = velocity(row, 0), y = velocity(row, 1), z = velocity(row, 2);
     return x * x + y * y + z * z;
 }
 
 /// Translate an owned row between adjacent time layers, taking an empty map as identity.
-std::size_t mapped_row(const NeighborView3D::Indices& rows, std::size_t row) {
+template <class RowMap>
+KOKKOS_INLINE_FUNCTION std::size_t mapped_row(const RowMap& rows, std::size_t row) {
     return rows.extent(0) ? rows(row) : row;
 }
 
 /// Scale the AB2 correction `dt^2 * rate_change / (2*previous_dt)` by binary exponents
 /// when its coefficient alone would overflow or lose precision through underflow.
-real slope_increment(real dt, real previous_dt, real rate_change) {
-    if (!std::isfinite(rate_change))
+KOKKOS_INLINE_FUNCTION real slope_increment(real dt, real previous_dt, real rate_change) {
+    if (!Kokkos::isfinite(rate_change))
         return rate_change;
     int dt_exponent, previous_exponent, rate_exponent;
-    const real fraction = std::frexp(dt, &dt_exponent);
-    const real previous = std::frexp(previous_dt, &previous_exponent);
-    const real change = std::frexp(rate_change, &rate_exponent);
-    return std::ldexp(fraction * fraction * change / previous,
-                      2 * dt_exponent - previous_exponent + rate_exponent - 1);
+    const real fraction = Kokkos::frexp(dt, &dt_exponent);
+    const real previous = Kokkos::frexp(previous_dt, &previous_exponent);
+    const real change = Kokkos::frexp(rate_change, &rate_exponent);
+    return Kokkos::ldexp(fraction * fraction * change / previous,
+                         2 * dt_exponent - previous_exponent + rate_exponent - 1);
 }
 
 /// Apply the selected time formula to one real density or Cartesian velocity component.
@@ -135,8 +145,10 @@ struct IntegrateQuantity3D {
     /// previous value, and AB2 needs only the previous rate. A constant body term cancels
     /// out of the AB2 rate difference.
     template <class PreviousValue, class PreviousRate>
-    real operator()(real value, real rate, const PreviousValue& previous_value,
-                    const PreviousRate& previous_rate, real constant_rate = 0) const {
+    KOKKOS_INLINE_FUNCTION real operator()(real value, real rate,
+                                           const PreviousValue& previous_value,
+                                           const PreviousRate& previous_rate,
+                                           real constant_rate = 0) const {
         const real total_rate = rate + constant_rate;
         if (scheme == TimeScheme::centered) {
             if (Kokkos::isfinite(centered_duration))
@@ -148,8 +160,7 @@ struct IntegrateQuantity3D {
             const real rate_change = rate - previous_rate();
             // A constant derivative needs no extrapolation, even after extreme step growth.
             if (rate_change != 0) {
-                if (Kokkos::isfinite(slope_weight) &&
-                    slope_weight >= std::numeric_limits<real>::min())
+                if (Kokkos::isfinite(slope_weight) && slope_weight >= Kokkos::norm_min_v<real>)
                     return Kokkos::fma(slope_weight, rate_change, euler);
                 return euler + slope_increment(dt, previous_dt, rate_change);
             }
@@ -176,11 +187,16 @@ Status WcsphVerletParameters::validate() const {
     return validate_cfl(cfl);
 }
 
-Status kick_drift_3d(const Kokkos::Serial& exec, const CellGrid& accepted,
-                     const Velocity3D::const_type& velocity,
-                     const Acceleration3D::const_type& acceleration, real dt,
-                     const Velocity3D& staged_position, const Velocity3D& half_velocity,
-                     const std::array<real, 3>& gravity) {
+template <class ExecutionSpace>
+Status kick_drift_3d(
+    const ExecutionSpace& exec,
+    const BasicCellGrid<typename ExecutionSpace::memory_space>& accepted,
+    const typename BasicVelocity3D<typename ExecutionSpace::memory_space>::const_type& velocity,
+    const typename BasicAcceleration3D<typename ExecutionSpace::memory_space>::const_type&
+        acceleration,
+    real dt, const BasicVelocity3D<typename ExecutionSpace::memory_space>& staged_position,
+    const BasicVelocity3D<typename ExecutionSpace::memory_space>& half_velocity,
+    const std::array<real, 3>& gravity) {
     if (auto s = check_step(dt, gravity); !s.ok())
         return s;
     const auto& position = accepted.fields().position;
@@ -198,52 +214,69 @@ Status kick_drift_3d(const Kokkos::Serial& exec, const CellGrid& accepted,
                             half_velocity, gravity);
 }
 
+template <class ExecutionSpace>
 void central_difference_step::drift_positions(
-    const Kokkos::Serial& exec, const CellGrid& accepted, const Velocity3D::const_type& velocity,
-    const Acceleration3D::const_type& pressure_acceleration, real dt,
-    const Velocity3D& staged_position, const std::array<real, 3>& gravity) {
+    const ExecutionSpace& exec,
+    const BasicCellGrid<typename ExecutionSpace::memory_space>& accepted,
+    const typename BasicVelocity3D<typename ExecutionSpace::memory_space>::const_type& velocity,
+    const typename BasicAcceleration3D<typename ExecutionSpace::memory_space>::const_type&
+        pressure_acceleration,
+    real dt, const BasicVelocity3D<typename ExecutionSpace::memory_space>& staged_position,
+    const std::array<real, 3>& gravity) {
     const auto& position = accepted.fields().position;
     const auto owned = accepted.owned_slots();
-    Kokkos::parallel_for("sph.central_difference.drift_positions", Policy(exec, 0, owned.extent(0)),
-                         [&](std::size_t row) {
-                             const auto slot = owned(row);
-                             for (int axis = 0; axis < 3; ++axis) {
-                                 const real acceleration =
-                                     pressure_acceleration(row, axis) + gravity[axis];
-                                 const real midpoint_velocity =
-                                     Kokkos::fma(real{.5} * dt, acceleration, velocity(row, axis));
-                                 staged_position(slot, axis) =
-                                     Kokkos::fma(dt, midpoint_velocity, position(slot, axis));
-                             }
-                         });
+    const Kokkos::Array<real, 3> body{gravity[0], gravity[1], gravity[2]};
+    Kokkos::parallel_for(
+        "sph.central_difference.drift_positions", Policy<ExecutionSpace>(exec, 0, owned.extent(0)),
+        KOKKOS_LAMBDA(std::size_t row) {
+            const auto slot = owned(row);
+            for (int axis = 0; axis < 3; ++axis) {
+                const real acceleration = pressure_acceleration(row, axis) + body[axis];
+                const real midpoint_velocity =
+                    Kokkos::fma(real{.5} * dt, acceleration, velocity(row, axis));
+                staged_position(slot, axis) =
+                    Kokkos::fma(dt, midpoint_velocity, position(slot, axis));
+            }
+        });
 }
 
+template <class ExecutionSpace>
 Result<real> central_difference_step::advance_velocity(
-    const Kokkos::Serial& exec, const NeighborView3D::Indices& next_to_current,
-    const NeighborView3D::Indices& current_to_previous, const Velocity3D::const_type& velocity,
-    const Acceleration3D::const_type& pressure_acceleration,
-    const Velocity3D::const_type& previous_velocity,
-    const Acceleration3D::const_type& previous_pressure_acceleration, TimeWeights3D time,
-    const Velocity3D& next_velocity, const std::array<real, 3>& gravity) {
+    const ExecutionSpace& exec,
+    const typename BasicNeighborView3D<typename ExecutionSpace::memory_space>::Indices&
+        next_to_current,
+    const typename BasicNeighborView3D<typename ExecutionSpace::memory_space>::Indices&
+        current_to_previous,
+    const typename BasicVelocity3D<typename ExecutionSpace::memory_space>::const_type& velocity,
+    const typename BasicAcceleration3D<typename ExecutionSpace::memory_space>::const_type&
+        pressure_acceleration,
+    const typename BasicVelocity3D<typename ExecutionSpace::memory_space>::const_type&
+        previous_velocity,
+    const typename BasicAcceleration3D<typename ExecutionSpace::memory_space>::const_type&
+        previous_pressure_acceleration,
+    TimeWeights3D time, const BasicVelocity3D<typename ExecutionSpace::memory_space>& next_velocity,
+    const std::array<real, 3>& gravity) {
     if (!next_velocity.extent(0))
         return real{0};
     const IntegrateQuantity3D integrate(time);
     real largest_square{};
     std::size_t invalid{};
+    const Kokkos::Array<real, 3> body{gravity[0], gravity[1], gravity[2]};
     Kokkos::parallel_reduce(
-        "sph.central_difference.advance_velocity", Policy(exec, 0, next_velocity.extent(0)),
-        [&](std::size_t next, real& maximum, std::size_t& errors) {
+        "sph.central_difference.advance_velocity",
+        Policy<ExecutionSpace>(exec, 0, next_velocity.extent(0)),
+        KOKKOS_LAMBDA(std::size_t next, real & maximum, std::size_t & errors) {
             const auto current = mapped_row(next_to_current, next);
             const auto previous = mapped_row(current_to_previous, current);
             for (int axis = 0; axis < 3; ++axis) {
                 next_velocity(next, axis) = integrate(
                     velocity(current, axis), pressure_acceleration(current, axis),
                     [&] { return previous_velocity(previous, axis); },
-                    [&] { return previous_pressure_acceleration(previous, axis); }, gravity[axis]);
+                    [&] { return previous_pressure_acceleration(previous, axis); }, body[axis]);
             }
             const real square = speed_squared(next_velocity, next);
             if (Kokkos::isfinite(square))
-                maximum = std::max(maximum, square);
+                maximum = Kokkos::max(maximum, square);
             else
                 ++errors;
         },
@@ -253,19 +286,25 @@ Result<real> central_difference_step::advance_velocity(
     return largest_square;
 }
 
-Status central_difference_step::advance_density(const Kokkos::Serial& exec,
-                                                const NeighborView3D::Indices& next_to_current,
-                                                const NeighborView3D::Indices& current_to_previous,
-                                                const Values::const_type& density,
-                                                const Values::const_type& density_rate,
-                                                const Values::const_type& previous_density,
-                                                const Values::const_type& previous_density_rate,
-                                                TimeWeights3D time, const Values& next_density) {
+template <class ExecutionSpace>
+Status central_difference_step::advance_density(
+    const ExecutionSpace& exec,
+    const typename BasicNeighborView3D<typename ExecutionSpace::memory_space>::Indices&
+        next_to_current,
+    const typename BasicNeighborView3D<typename ExecutionSpace::memory_space>::Indices&
+        current_to_previous,
+    const typename BasicValues<typename ExecutionSpace::memory_space>::const_type& density,
+    const typename BasicValues<typename ExecutionSpace::memory_space>::const_type& density_rate,
+    const typename BasicValues<typename ExecutionSpace::memory_space>::const_type& previous_density,
+    const typename BasicValues<typename ExecutionSpace::memory_space>::const_type&
+        previous_density_rate,
+    TimeWeights3D time, const BasicValues<typename ExecutionSpace::memory_space>& next_density) {
     const IntegrateQuantity3D integrate(time);
     std::size_t invalid{};
     Kokkos::parallel_reduce(
-        "sph.central_difference.advance_density", Policy(exec, 0, next_density.extent(0)),
-        [&](std::size_t next, std::size_t& errors) {
+        "sph.central_difference.advance_density",
+        Policy<ExecutionSpace>(exec, 0, next_density.extent(0)),
+        KOKKOS_LAMBDA(std::size_t next, std::size_t & errors) {
             const auto current = mapped_row(next_to_current, next);
             const auto previous = mapped_row(current_to_previous, current);
             const real value = integrate(
@@ -280,22 +319,24 @@ Status central_difference_step::advance_density(const Kokkos::Serial& exec,
     return {};
 }
 
-Result<real> central_difference_step::capture_velocity(const Kokkos::Serial& exec,
-                                                       const NeighborView3D::Indices& rows,
-                                                       const Velocity3D::const_type& input,
-                                                       const Velocity3D& output) {
+template <class ExecutionSpace>
+Result<real> central_difference_step::capture_velocity(
+    const ExecutionSpace& exec,
+    const typename BasicNeighborView3D<typename ExecutionSpace::memory_space>::Indices& rows,
+    const typename BasicVelocity3D<typename ExecutionSpace::memory_space>::const_type& input,
+    const BasicVelocity3D<typename ExecutionSpace::memory_space>& output) {
     if (!rows.extent(0))
         return real{0};
     real largest_square{};
     std::size_t invalid{};
     Kokkos::parallel_reduce(
-        "sph.central_difference.initial_velocity", Policy(exec, 0, rows.extent(0)),
-        [&](std::size_t row, real& maximum, std::size_t& errors) {
+        "sph.central_difference.initial_velocity", Policy<ExecutionSpace>(exec, 0, rows.extent(0)),
+        KOKKOS_LAMBDA(std::size_t row, real & maximum, std::size_t & errors) {
             const auto slot = rows(row);
             for (int axis = 0; axis < 3; ++axis) output(row, axis) = input(slot, axis);
             const real square = speed_squared(output, row);
             if (Kokkos::isfinite(square))
-                maximum = std::max(maximum, square);
+                maximum = Kokkos::max(maximum, square);
             else
                 ++errors;
         },
@@ -323,4 +364,52 @@ Result<double> central_difference_step::acoustic_step(real largest_square, real 
     }
     return step;
 }
+
+//! @cond
+#define NEXORA_INSTANTIATE_VERLET(ExecSpace, Space)                                               \
+    template Status kick_drift_3d(                                                                \
+        const ExecSpace& exec, const BasicCellGrid<Space>& accepted,                              \
+        const typename BasicVelocity3D<Space>::const_type& velocity,                              \
+        const typename BasicAcceleration3D<Space>::const_type& acceleration, real dt,             \
+        const BasicVelocity3D<Space>& staged_position,                                            \
+        const BasicVelocity3D<Space>& half_velocity, const std::array<real, 3>& gravity);         \
+    template void central_difference_step::drift_positions(                                       \
+        const ExecSpace& exec, const BasicCellGrid<Space>& accepted,                              \
+        const typename BasicVelocity3D<Space>::const_type& velocity,                              \
+        const typename BasicAcceleration3D<Space>::const_type& pressure_acceleration, real dt,    \
+        const BasicVelocity3D<Space>& staged_position, const std::array<real, 3>& gravity);       \
+    template Result<real> central_difference_step::advance_velocity(                              \
+        const ExecSpace& exec,                                                                    \
+        const typename BasicNeighborView3D<Space>::Indices& next_to_current,                      \
+        const typename BasicNeighborView3D<Space>::Indices& current_to_previous,                  \
+        const typename BasicVelocity3D<Space>::const_type& velocity,                              \
+        const typename BasicAcceleration3D<Space>::const_type& pressure_acceleration,             \
+        const typename BasicVelocity3D<Space>::const_type& previous_velocity,                     \
+        const typename BasicAcceleration3D<Space>::const_type& previous_pressure_acceleration,    \
+        TimeWeights3D time, const BasicVelocity3D<Space>& next_velocity,                          \
+        const std::array<real, 3>& gravity);                                                      \
+    template Status central_difference_step::advance_density(                                     \
+        const ExecSpace& exec,                                                                    \
+        const typename BasicNeighborView3D<Space>::Indices& next_to_current,                      \
+        const typename BasicNeighborView3D<Space>::Indices& current_to_previous,                  \
+        const typename BasicValues<Space>::const_type& density,                                   \
+        const typename BasicValues<Space>::const_type& density_rate,                              \
+        const typename BasicValues<Space>::const_type& previous_density,                          \
+        const typename BasicValues<Space>::const_type& previous_density_rate, TimeWeights3D time, \
+        const BasicValues<Space>& next_density);                                                  \
+    template Result<real> central_difference_step::capture_velocity(                              \
+        const ExecSpace& exec, const typename BasicNeighborView3D<Space>::Indices& rows,          \
+        const typename BasicVelocity3D<Space>::const_type& input,                                 \
+        const BasicVelocity3D<Space>& output);
+
+NEXORA_INSTANTIATE_VERLET(Kokkos::Serial, Kokkos::HostSpace)
+#ifdef KOKKOS_ENABLE_OPENMP
+NEXORA_INSTANTIATE_VERLET(Kokkos::OpenMP, Kokkos::HostSpace)
+#endif
+#ifdef KOKKOS_ENABLE_CUDA
+NEXORA_INSTANTIATE_VERLET(Kokkos::Cuda, Kokkos::CudaSpace)
+#endif
+#undef NEXORA_INSTANTIATE_VERLET
+//! @endcond
+
 }  // namespace nexora::sph

@@ -53,19 +53,25 @@ struct WallValue3D {
 
 /** @brief Synchronous participant that owns and publishes accepted 3D WCSPH state.
  *
- * Initialization captures all-owned fluid inputs and optional wall groups into host
- * storage. A trial builds independent geometry, fields, wall phases and integration
- * history. Only a complete success replaces the accepted state. Pressure acceleration
- * excludes the constant gravity added during integration. There are no coupling ports.
+ * Initialization captures all-owned host inputs into the execution space of the participant.
+ * Prescribed wall groups retain their host reference records. A trial builds independent geometry,
+ * fields, wall phases and integration history. Only a complete success replaces the accepted state.
+ * Pressure acceleration excludes the constant gravity added during integration. There are no
+ * coupling ports.
  *
  * Kokkos must be initialized before initialize() and remain active until cleanup.
  * Callers must serialize operations. The active flag rejects synchronous callback
  * reentry. Concurrent access requires external synchronization.
- * This internal Serial participant exposes by-value readback. Persistent snapshots
+ * This internal participant exposes by-value readback. Persistent snapshots
  * and checkpoint/restart remain unsupported.
  * @see @ref sph_maintainer
  */
-class WcsphParticipant3D final : public ParticipantIF {
+template <class ExecSpace>
+class BasicWcsphParticipant3D final : public ParticipantIF {
+    using Space = typename ExecSpace::memory_space;
+    using WcsphState3D = BasicWcsphState3D<Space>;
+    using BindFields3D = BasicBindFields3D<Space>;
+
    public:
     /// Admission limits for controlled state, wall, history and workspace storage.
     using ResourceLimits = detail::ResourceBudget::Limits;
@@ -82,27 +88,30 @@ class WcsphParticipant3D final : public ParticipantIF {
      * Callers must keep the input values unchanged until initialization completes.
      * Validation is deferred to initialize().
      */
-    WcsphParticipant3D(ParticleFields3D fluid, std::size_t max_cells,
-                       WcsphVerletParameters parameters, Velocity3D::const_type initial_velocity,
-                       Values::const_type initial_density, ParticipantId id = ParticipantId{1},
-                       ResourceLimits limits = {});
+    BasicWcsphParticipant3D(ParticleFields3D fluid, std::size_t max_cells,
+                            WcsphVerletParameters parameters,
+                            Velocity3D::const_type initial_velocity,
+                            Values::const_type initial_density, ParticipantId id = ParticipantId{1},
+                            ResourceLimits limits = {});
     /// Construct with fixed particle inputs `walls` in group zero.
     /// Other inputs match the fluid-only constructor.
-    WcsphParticipant3D(ParticleFields3D fluid, std::size_t max_cells,
-                       WcsphVerletParameters parameters, Velocity3D::const_type initial_velocity,
-                       Values::const_type initial_density, FixedWallParticles3D walls,
-                       ParticipantId id = ParticipantId{1}, ResourceLimits limits = {});
+    BasicWcsphParticipant3D(ParticleFields3D fluid, std::size_t max_cells,
+                            WcsphVerletParameters parameters,
+                            Velocity3D::const_type initial_velocity,
+                            Values::const_type initial_density, FixedWallParticles3D walls,
+                            ParticipantId id = ParticipantId{1}, ResourceLimits limits = {});
     /// Construct with fixed or prescribed `walls` with unique group and particle IDs.
     /// Other inputs match the fluid-only constructor.
-    WcsphParticipant3D(ParticleFields3D fluid, std::size_t max_cells,
-                       WcsphVerletParameters parameters, Velocity3D::const_type initial_velocity,
-                       Values::const_type initial_density,
-                       std::vector<SphBoundary::WallGroupInput3D> walls,
-                       ParticipantId id = ParticipantId{1}, ResourceLimits limits = {});
+    BasicWcsphParticipant3D(ParticleFields3D fluid, std::size_t max_cells,
+                            WcsphVerletParameters parameters,
+                            Velocity3D::const_type initial_velocity,
+                            Values::const_type initial_density,
+                            std::vector<SphBoundary::WallGroupInput3D> walls,
+                            ParticipantId id = ParticipantId{1}, ResourceLimits limits = {});
     /// State ownership and borrowed execution references prohibit copying.
-    WcsphParticipant3D(const WcsphParticipant3D&) = delete;
+    BasicWcsphParticipant3D(const BasicWcsphParticipant3D&) = delete;
     /// State ownership and borrowed execution references prohibit copy assignment.
-    WcsphParticipant3D& operator=(const WcsphParticipant3D&) = delete;
+    BasicWcsphParticipant3D& operator=(const BasicWcsphParticipant3D&) = delete;
 
     /// Return the constructor-supplied participant identity.
     ParticipantId id() const noexcept override {
@@ -188,9 +197,9 @@ class WcsphParticipant3D final : public ParticipantIF {
     /// Tracks admitted storage for accepted data, candidates and stepping workspace.
     detail::ResourceBudget budget_;
     /// Participant-owned execution instance that outlives the stepper borrowing it.
-    std::optional<Kokkos::Serial> exec_;
+    std::optional<ExecSpace> exec_;
     /// Owns wall groups and reusable workspace. Borrows the execution instance and budget.
-    std::optional<WcsphStep3D> step_;
+    std::optional<WcsphStep3D<ExecSpace>> step_;
     /// @brief Sole owner of the latest accepted state and its read bindings.
     ///
     /// Replaced after successful evaluation and released at cleanup.
@@ -200,5 +209,8 @@ class WcsphParticipant3D final : public ParticipantIF {
     /// Synchronous reentry guard for evaluation and readback, requiring serialized callers.
     mutable bool active_{};
 };
+
+/// WCSPH on the configured CPU execution space.
+using WcsphParticipant3D = BasicWcsphParticipant3D<Kokkos::DefaultHostExecutionSpace>;
 
 }  // namespace nexora::sph

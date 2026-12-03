@@ -23,7 +23,7 @@ struct FieldBindingSpec {
     std::span<const FieldAxis> axes;
 };
 
-// Trusted participant entry for synchronous Serial fields. One issuer claims
+// Trusted participant entry for synchronous fields. One issuer claims
 // an allocation for one stamp. Close stops new grants. Existing grants keep the
 // claim and storage alive through their final use.
 class FieldIssuer {
@@ -49,11 +49,16 @@ class FieldIssuer {
    public:
     // Private participant adapter. Its owner has validated the time interval
     // at ingress or constructed a point interval from its admitted clock.
-    template <class View>
+    template <class ExecSpace = Kokkos::Serial, class View>
     static Result<FieldIssuer> create_at_validated_time(const View& allocation, FieldStamp stamp) {
-        if (auto valid = check_accessibility<View>(); !valid.ok())
+        if (auto valid = check_accessibility<View, ExecSpace>(); !valid.ok())
             return valid;
-        return claim(allocation.impl_track(), stamp, !std::is_const_v<typename View::value_type>);
+        if constexpr (View::memory_traits::is_unmanaged)
+            return Status{StatusCode::unsupported,
+                          "field access requires a tracked Kokkos allocation"};
+        else
+            return claim(allocation.impl_track(), stamp,
+                         !std::is_const_v<typename View::value_type>);
     }
 
     FieldIssuer(FieldIssuer&&) noexcept = default;
@@ -67,28 +72,29 @@ class FieldIssuer {
     }
     void close() noexcept;
 
-    template <class View>
+    template <class ExecSpace = Kokkos::Serial, class View>
     Result<ReadField<View>> read(const View& view, FieldDescriptor descriptor,
                                  const FieldStamp& expected, const FieldBindingSpec& spec) const {
-        return grant_one(request_read(view, std::move(descriptor), expected, spec));
+        return grant_one(request_read<ExecSpace>(view, std::move(descriptor), expected, spec));
     }
 
-    template <class View>
+    template <class ExecSpace = Kokkos::Serial, class View>
         requires(!std::is_const_v<typename View::value_type>)
     Result<WriteField<View>> write(const View& view, FieldDescriptor descriptor,
                                    const FieldStamp& expected, const FieldBindingSpec& spec,
                                    FieldAccess access) const {
-        return grant_one(request_write(view, std::move(descriptor), expected, spec, access));
+        return grant_one(
+            request_write<ExecSpace>(view, std::move(descriptor), expected, spec, access));
     }
 
     // Validate and capture each typed binding before arbitration. Only a
     // successful grant can expose these Views to the stage chain.
-    template <class View>
+    template <class ExecSpace = Kokkos::Serial, class View>
     Result<PendingBinding<ReadField<View>>> request_read(const View& view,
                                                          FieldDescriptor descriptor,
                                                          const FieldStamp& expected,
                                                          const FieldBindingSpec& spec) const {
-        if (auto valid = validate_binding(view, descriptor, expected, spec); !valid.ok())
+        if (auto valid = validate_binding<ExecSpace>(view, descriptor, expected, spec); !valid.ok())
             return valid;
         return PendingBinding<ReadField<View>>{
             authority_, FieldAccess::read,
@@ -96,7 +102,7 @@ class FieldIssuer {
                             ReadLease(nullptr), component_axes<View>(spec)}};
     }
 
-    template <class View>
+    template <class ExecSpace = Kokkos::Serial, class View>
         requires(!std::is_const_v<typename View::value_type>)
     Result<PendingBinding<WriteField<View>>> request_write(const View& view,
                                                            FieldDescriptor descriptor,
@@ -107,7 +113,7 @@ class FieldIssuer {
             descriptor.access != access)
             return Status{StatusCode::invalid_argument,
                           "field does not declare requested write mode"};
-        if (auto valid = validate_binding(view, descriptor, expected, spec); !valid.ok())
+        if (auto valid = validate_binding<ExecSpace>(view, descriptor, expected, spec); !valid.ok())
             return valid;
         return PendingBinding<WriteField<View>>{
             authority_, access,
@@ -187,14 +193,15 @@ class FieldIssuer {
     // This is the private 5.2.2 adapter for recognizing managed subview aliases.
     // Public fields use only the native View interface.
     static Status check_runtime();
-    template <class View>
+    template <class View, class ExecSpace = Kokkos::Serial>
     static Status check_accessibility() {
         static_assert(Kokkos::is_view<View>::value);
         if (auto valid = check_runtime(); !valid.ok())
             return valid;
-        if constexpr (!Kokkos::SpaceAccessibility<Kokkos::Serial,
+        if constexpr (!Kokkos::SpaceAccessibility<ExecSpace,
                                                   typename View::memory_space>::accessible)
-            return {StatusCode::unsupported, "field storage is inaccessible to Kokkos Serial"};
+            return {StatusCode::unsupported,
+                    "field storage is inaccessible to the consuming execution space"};
         return {};
     }
 
@@ -227,7 +234,7 @@ class FieldIssuer {
                                  const void* view_data, const void* allocation_data,
                                  std::size_t allocation_bytes);
 
-    template <class View>
+    template <class ExecSpace, class View>
     Status validate_binding(const View& view, const FieldDescriptor& descriptor,
                             const FieldStamp& expected, const FieldBindingSpec& spec) const {
         if (auto valid = descriptor.validate(); !valid.ok())
@@ -236,11 +243,13 @@ class FieldIssuer {
             !matches_scalar<typename View::value_type>(descriptor.scalar_type))
             return {StatusCode::invalid_argument,
                     "field association, units or scalar type mismatch"};
-        if (auto valid = check_accessibility<View>(); !valid.ok())
+        if (auto valid = check_accessibility<View, ExecSpace>(); !valid.ok())
             return valid;
-        auto storage =
-            validate_stamp_and_storage(expected, view.impl_track().template get_record<void>(),
-                                       View::memory_traits::is_unmanaged, descriptor.ownership);
+        const AllocationRecord* record = nullptr;
+        if constexpr (!View::memory_traits::is_unmanaged)
+            record = view.impl_track().template get_record<void>();
+        auto storage = validate_stamp_and_storage(
+            expected, record, View::memory_traits::is_unmanaged, descriptor.ownership);
         if (!storage.ok())
             return storage.status();
 

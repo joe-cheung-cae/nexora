@@ -144,7 +144,7 @@ std::optional<std::array<real, 3>> SampledWallMotion3D::velocity(
     const std::array<real, 3>& reference) {
     if (motion.angular_speed == 0) {
         // Every particle has the same translational velocity at this stage.
-        // Cache even a failed check so a later Serial row cannot repeat it.
+        // Host preparation caches even a failed check across the group's wall slots.
         if (!checked_translation_velocity_) {
             if (finite_vector(motion.velocity))
                 translation_velocity_ = motion.velocity;

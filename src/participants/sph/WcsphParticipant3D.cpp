@@ -67,25 +67,26 @@ auto owned_axes(const View& values) {
         return std::array{detail::FieldAxis{values.extent(0)}, detail::FieldAxis{3, true}};
 }
 
-template <class View>
+template <class ExecSpace, class View>
 auto read_field(const View& values, FieldDescriptor descriptor, const FieldStamp& stamp) {
-    auto issuer = require(detail::FieldIssuer::create_at_validated_time(values, stamp));
+    auto issuer = require(detail::FieldIssuer::create_at_validated_time<ExecSpace>(values, stamp));
     const auto axes = owned_axes(values);
     const detail::FieldBindingSpec spec{Association::particle, descriptor.units, axes};
-    return require(issuer.read(values, descriptor, issuer.stamp(), spec));
+    return require(issuer.template read<ExecSpace>(values, descriptor, issuer.stamp(), spec));
 }
 
-template <class View>
+template <class ExecSpace, class View>
 auto write_field(const View& values, FieldDescriptor descriptor, FieldStamp stamp) {
     stamp.accepted = false;
-    auto issuer = require(detail::FieldIssuer::create_at_validated_time(values, stamp));
+    auto issuer = require(detail::FieldIssuer::create_at_validated_time<ExecSpace>(values, stamp));
     const auto axes = owned_axes(values);
     const detail::FieldBindingSpec spec{Association::particle, descriptor.units, axes};
-    return require(issuer.write(values, descriptor, issuer.stamp(), spec, FieldAccess::overwrite));
+    return require(issuer.template write<ExecSpace>(values, descriptor, issuer.stamp(), spec,
+                                                    FieldAccess::overwrite));
 }
 
-template <class View>
-View allocate(const Kokkos::Serial& exec, const char* label, std::size_t rows) {
+template <class View, class ExecSpace>
+View allocate(const ExecSpace& exec, const char* label, std::size_t rows) {
     return View(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, std::string(label)), rows);
 }
 
@@ -107,10 +108,13 @@ std::array<real, 3> vector_at(const View& values, std::size_t row) {
 
 }  // namespace
 
-WcsphParticipant3D::WcsphParticipant3D(ParticleFields3D fluid, std::size_t max_cells,
-                                       WcsphVerletParameters parameters,
-                                       Velocity3D::const_type velocity, Values::const_type density,
-                                       ParticipantId id, ResourceLimits limits)
+template <class ExecSpace>
+BasicWcsphParticipant3D<ExecSpace>::BasicWcsphParticipant3D(ParticleFields3D fluid,
+                                                            std::size_t max_cells,
+                                                            WcsphVerletParameters parameters,
+                                                            Velocity3D::const_type velocity,
+                                                            Values::const_type density,
+                                                            ParticipantId id, ResourceLimits limits)
     : initial_(std::move(fluid)),
       max_cells_(max_cells),
       parameters_(parameters),
@@ -119,27 +123,34 @@ WcsphParticipant3D::WcsphParticipant3D(ParticleFields3D fluid, std::size_t max_c
       id_(id),
       budget_(limits) {}
 
-WcsphParticipant3D::WcsphParticipant3D(ParticleFields3D fluid, std::size_t max_cells,
-                                       WcsphVerletParameters parameters,
-                                       Velocity3D::const_type velocity, Values::const_type density,
-                                       FixedWallParticles3D walls, ParticipantId id,
-                                       ResourceLimits limits)
-    : WcsphParticipant3D(std::move(fluid), max_cells, parameters, std::move(velocity),
-                         std::move(density), id, limits) {
+template <class ExecSpace>
+BasicWcsphParticipant3D<ExecSpace>::BasicWcsphParticipant3D(
+    ParticleFields3D fluid, std::size_t max_cells, WcsphVerletParameters parameters,
+    Velocity3D::const_type velocity, Values::const_type density, FixedWallParticles3D walls,
+    ParticipantId id, ResourceLimits limits)
+    : BasicWcsphParticipant3D(std::move(fluid), max_cells, parameters, std::move(velocity),
+                              std::move(density), id, limits) {
     initial_walls_.push_back({0, std::move(walls), std::nullopt});
 }
 
-WcsphParticipant3D::WcsphParticipant3D(ParticleFields3D fluid, std::size_t max_cells,
-                                       WcsphVerletParameters parameters,
-                                       Velocity3D::const_type velocity, Values::const_type density,
-                                       std::vector<SphBoundary::WallGroupInput3D> walls,
-                                       ParticipantId id, ResourceLimits limits)
-    : WcsphParticipant3D(std::move(fluid), max_cells, parameters, std::move(velocity),
-                         std::move(density), id, limits) {
+template <class ExecSpace>
+BasicWcsphParticipant3D<ExecSpace>::BasicWcsphParticipant3D(
+    ParticleFields3D fluid, std::size_t max_cells, WcsphVerletParameters parameters,
+    Velocity3D::const_type velocity, Values::const_type density,
+    std::vector<SphBoundary::WallGroupInput3D> walls, ParticipantId id, ResourceLimits limits)
+    : BasicWcsphParticipant3D(std::move(fluid), max_cells, parameters, std::move(velocity),
+                              std::move(density), id, limits) {
     initial_walls_ = std::move(walls);
 }
 
-BindFields3D WcsphParticipant3D::bind_fields(WcsphState3D& candidate) const {
+template <class ExecSpace>
+auto BasicWcsphParticipant3D<ExecSpace>::bind_fields(WcsphState3D& candidate) const
+    -> BindFields3D {
+    using Values = BasicValues<Space>;
+    using Velocity3D = BasicVelocity3D<Space>;
+    using Acceleration3D = BasicAcceleration3D<Space>;
+    using FieldWrite3D = BasicFieldWrite3D<Space>;
+    using StepOutputs3D = BasicStepOutputs3D<Space>;
     return [this, &candidate](FieldGroup3D group, const FieldWrite3D& write,
                               const std::function<bool()>& evict_unused) -> Status {
         try {
@@ -152,19 +163,26 @@ BindFields3D WcsphParticipant3D::bind_fields(WcsphState3D& candidate) const {
                     storage = budget_.reserve(bytes);
                 return require(std::move(storage));
             };
+            const auto write_fields = [&](const StepOutputs3D& outputs) {
+                auto status = write(outputs);
+                exec_->fence("sph.participant3d.field_write_complete");
+                return status;
+            };
             switch (group) {
                 case FieldGroup3D::density: {
                     auto storage = reserve(1);
                     const auto values = allocate<Values>(*exec_, "sph.participant3d.density", rows);
                     {
-                        const auto grant =
-                            write_field(values, density_field(FieldAccess::overwrite), stamp);
-                        if (auto status = write({.density = grant.view()}); !status.ok())
+                        const auto grant = write_field<ExecSpace>(
+                            values, density_field(FieldAccess::overwrite), stamp);
+                        StepOutputs3D outputs;
+                        outputs.density = grant.view();
+                        if (auto status = write_fields(outputs); !status.ok())
                             return status;
                     }
                     // End overwrite access before issuing the candidate's persistent read lease.
-                    auto field = read_field(Values::const_type(values),
-                                            density_field(FieldAccess::read), stamp);
+                    auto field = read_field<ExecSpace>(typename Values::const_type(values),
+                                                       density_field(FieldAccess::read), stamp);
                     candidate.density_storage = std::move(storage);
                     candidate.density.emplace(std::move(field));
                     return {};
@@ -177,19 +195,21 @@ BindFields3D WcsphParticipant3D::bind_fields(WcsphState3D& candidate) const {
                     const auto force = allocate<Acceleration3D>(
                         *exec_, "sph.participant3d.pressure_acceleration", rows);
                     {
-                        const auto pressure =
-                            write_field(values, pressure_field(FieldAccess::overwrite), stamp);
-                        const auto acceleration =
-                            write_field(force, acceleration_field(FieldAccess::overwrite), stamp);
-                        if (auto status = write(
-                                {.pressure = pressure.view(), .acceleration = acceleration.view()});
-                            !status.ok())
+                        const auto pressure = write_field<ExecSpace>(
+                            values, pressure_field(FieldAccess::overwrite), stamp);
+                        const auto acceleration = write_field<ExecSpace>(
+                            force, acceleration_field(FieldAccess::overwrite), stamp);
+                        StepOutputs3D outputs;
+                        outputs.pressure = pressure.view();
+                        outputs.acceleration = acceleration.view();
+                        if (auto status = write_fields(outputs); !status.ok())
                             return status;
                     }
-                    auto pressure = read_field(Values::const_type(values),
-                                               pressure_field(FieldAccess::read), stamp);
-                    auto acceleration = read_field(Acceleration3D::const_type(force),
-                                                   acceleration_field(FieldAccess::read), stamp);
+                    auto pressure = read_field<ExecSpace>(typename Values::const_type(values),
+                                                          pressure_field(FieldAccess::read), stamp);
+                    auto acceleration =
+                        read_field<ExecSpace>(typename Acceleration3D::const_type(force),
+                                              acceleration_field(FieldAccess::read), stamp);
                     candidate.pressure_storage = std::move(pressure_storage);
                     candidate.acceleration_storage = std::move(acceleration_storage);
                     candidate.pressure.emplace(std::move(pressure));
@@ -203,12 +223,14 @@ BindFields3D WcsphParticipant3D::bind_fields(WcsphState3D& candidate) const {
             const auto values = allocate<Velocity3D>(*exec_, "sph.participant3d.velocity", rows);
             {
                 const auto grant =
-                    write_field(values, velocity_field(FieldAccess::overwrite), stamp);
-                if (auto status = write({.velocity = grant.view()}); !status.ok())
+                    write_field<ExecSpace>(values, velocity_field(FieldAccess::overwrite), stamp);
+                StepOutputs3D outputs;
+                outputs.velocity = grant.view();
+                if (auto status = write_fields(outputs); !status.ok())
                     return status;
             }
-            auto velocity = read_field(Velocity3D::const_type(values),
-                                       velocity_field(FieldAccess::read), stamp);
+            auto velocity = read_field<ExecSpace>(typename Velocity3D::const_type(values),
+                                                  velocity_field(FieldAccess::read), stamp);
             candidate.velocity_storage = std::move(storage);
             candidate.velocity.emplace(std::move(velocity));
             return {};
@@ -220,19 +242,22 @@ BindFields3D WcsphParticipant3D::bind_fields(WcsphState3D& candidate) const {
     };
 }
 
-TimeConstraint WcsphParticipant3D::time_constraint() const {
+template <class ExecSpace>
+TimeConstraint BasicWcsphParticipant3D<ExecSpace>::time_constraint() const {
     if (!accepted_)
         return {.available = false};
     return {.maximum_step = accepted_->maximum_step};
 }
 
-Status WcsphParticipant3D::initialize(double time) {
+template <class ExecSpace>
+Status BasicWcsphParticipant3D<ExecSpace>::initialize(double time) {
     if (!std::isfinite(time))
         return {StatusCode::invalid_argument, "invalid 3D SPH initial time"};
     return initialize_at_finite_time(time);
 }
 
-Status WcsphParticipant3D::initialize_at_finite_time(double time) {
+template <class ExecSpace>
+Status BasicWcsphParticipant3D<ExecSpace>::initialize_at_finite_time(double time) {
     if (finalized_ || accepted_ || active_ || !Kokkos::is_initialized())
         return {StatusCode::invalid_state,
                 "3D SPH initialization requires a new participant and active Kokkos"};
@@ -268,7 +293,8 @@ Status WcsphParticipant3D::initialize_at_finite_time(double time) {
     return result;
 }
 
-Status WcsphParticipant3D::do_step(const TimeInterval& interval) {
+template <class ExecSpace>
+Status BasicWcsphParticipant3D<ExecSpace>::do_step(const TimeInterval& interval) {
     if (!idle_with_state())
         return {StatusCode::invalid_state, "3D SPH step requires an idle initialized participant"};
     if (interval.begin != accepted_->stamp.time.physical_time)
@@ -289,15 +315,16 @@ Status WcsphParticipant3D::do_step(const TimeInterval& interval) {
             return status;
         // Transfer the old read leases with their allocations only after every trial operation
         // succeeds.
-        static_assert(std::is_nothrow_move_assignable_v<FluidTimeLevel3D>);
-        static_cast<FluidTimeLevel3D&>(candidate->history) = std::move(*accepted_);
+        static_assert(std::is_nothrow_move_assignable_v<BasicFluidTimeLevel3D<Space>>);
+        static_cast<BasicFluidTimeLevel3D<Space>&>(candidate->history) = std::move(*accepted_);
         accepted_ = std::move(candidate);
         return {};
     }
     NEXORA_SOLVER_CATCH(allocation_message, execution_message)
 }
 
-Status WcsphParticipant3D::finalize() {
+template <class ExecSpace>
+Status BasicWcsphParticipant3D<ExecSpace>::finalize() {
     if (finalized_ || active_)
         return {StatusCode::invalid_state,
                 "3D SPH cannot finalize during an active operation or after closing"};
@@ -312,7 +339,8 @@ Status WcsphParticipant3D::finalize() {
     return {};
 }
 
-Status WcsphParticipant3D::visit_committed_rows(
+template <class ExecSpace>
+Status BasicWcsphParticipant3D<ExecSpace>::visit_committed_rows(
     const std::function<void(CommittedRow3D)>& visit) const {
     if (!idle_with_state())
         return {StatusCode::invalid_state, "3D SPH committed rows are unavailable"};
@@ -321,45 +349,77 @@ Status WcsphParticipant3D::visit_committed_rows(
         const auto& state = *accepted_;
         const auto& geometry = state.geometry;
         const auto& fields = geometry.fields();
-        const auto density = state.density->view(), pressure = state.pressure->view();
-        const auto acceleration = state.acceleration->view(), velocity = state.velocity->view();
-        const auto& rows = geometry.owned_row_to_input;
-        for (std::size_t row = 0; row < rows.extent(0); ++row) {
-            const auto slot = rows(row);
-            visit({fields.ids(slot), fields.mass(slot), vector_at(fields.position, slot),
-                   density(row), pressure(row), vector_at(acceleration, row),
-                   vector_at(velocity, row)});
+        const auto host = [&](const auto& source) {
+            return require(stage_copy<Kokkos::HostSpace>(*exec_, source, budget_));
+        };
+        const auto ids = host(fields.ids);
+        const auto mass = host(fields.mass);
+        const auto position = host(fields.position);
+        const auto density = host(state.density->view());
+        const auto pressure = host(state.pressure->view());
+        const auto acceleration = host(state.acceleration->view());
+        const auto velocity = host(state.velocity->view());
+        const auto rows = host(geometry.owned_row_to_input);
+        try {
+            for (std::size_t row = 0; row < rows.view.extent(0); ++row) {
+                const auto slot = rows.view(row);
+                visit({ids.view(slot), mass.view(slot), vector_at(position.view, slot),
+                       density.view(row), pressure.view(row), vector_at(acceleration.view, row),
+                       vector_at(velocity.view, row)});
+            }
+        } catch (...) {
+            return {StatusCode::execution_failure, "3D SPH committed row callback failed"};
         }
         return {};
-    } catch (...) {
-        return {StatusCode::execution_failure, "3D SPH committed row callback failed"};
     }
+    NEXORA_SOLVER_CATCH(allocation_message, execution_message)
 }
 
-Result<WallValue3D> WcsphParticipant3D::read_committed_wall(std::uint64_t id) const {
+template <class ExecSpace>
+Result<WallValue3D> BasicWcsphParticipant3D<ExecSpace>::read_committed_wall(
+    std::uint64_t id) const {
     if (!idle_with_state())
         return Status{StatusCode::invalid_state, "3D SPH committed wall is unavailable"};
     const ActiveScope access(active_);
     const auto& state = *accepted_;
     const auto& fields = state.geometry.fields();
-    for (std::size_t slot = 0; slot < fields.ids.extent(0); ++slot) {
-        if (fields.ghost(slot) && fields.ids(slot) == id) {
-            return WallValue3D{id, fields.mass(slot), vector_at(fields.position, slot), state.stamp,
-                               step_->committed_wall_phase(id, state.wall_phases)};
+    try {
+        const auto ids = require(stage_copy<Kokkos::HostSpace>(*exec_, fields.ids, budget_));
+        const auto ghost = require(stage_copy<Kokkos::HostSpace>(*exec_, fields.ghost, budget_));
+        for (std::size_t slot = 0; slot < ids.view.extent(0); ++slot) {
+            if (ghost.view(slot) && ids.view(slot) == id) {
+                const auto mass =
+                    require(stage_copy<Kokkos::HostSpace>(*exec_, fields.mass, budget_));
+                const auto position =
+                    require(stage_copy<Kokkos::HostSpace>(*exec_, fields.position, budget_));
+                return WallValue3D{id, mass.view(slot), vector_at(position.view, slot), state.stamp,
+                                   step_->committed_wall_phase(id, state.wall_phases)};
+            }
         }
+        return Status{StatusCode::invalid_argument, "3D SPH wall ID is unknown"};
     }
-    return Status{StatusCode::invalid_argument, "3D SPH wall ID is unknown"};
+    NEXORA_SOLVER_CATCH(allocation_message, execution_message)
 }
 
-Status WcsphParticipant3D::release_workspace() {
+template <class ExecSpace>
+Status BasicWcsphParticipant3D<ExecSpace>::release_workspace() {
     if (!idle_with_state())
         return {StatusCode::invalid_state, "3D SPH workspace release requires an idle participant"};
     step_->release_workspace();
     return {};
 }
 
-bool WcsphParticipant3D::idle_with_state() const {
+template <class ExecSpace>
+bool BasicWcsphParticipant3D<ExecSpace>::idle_with_state() const {
     return accepted_ && !active_;
 }
+
+template class BasicWcsphParticipant3D<Kokkos::DefaultHostExecutionSpace>;
+#ifdef KOKKOS_ENABLE_OPENMP
+template class BasicWcsphParticipant3D<Kokkos::Serial>;
+#endif
+#ifdef KOKKOS_ENABLE_CUDA
+template class BasicWcsphParticipant3D<Kokkos::Cuda>;
+#endif
 
 }  // namespace nexora::sph

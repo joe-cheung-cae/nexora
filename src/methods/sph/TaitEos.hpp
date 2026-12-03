@@ -3,6 +3,8 @@
 /// @file
 /// WCSPH material parameters and forward and inverse Tait relations.
 
+#include <Kokkos_Macros.hpp>
+#include <Kokkos_MathematicalFunctions.hpp>
 #include <nexora/core/Real.hpp>
 #include <nexora/core/Status.hpp>
 
@@ -34,11 +36,22 @@ class TaitEos {
     /// @brief Evaluate the Tait pressure, retaining small perturbations near the reference density.
     /// @param density Positive finite mass density in kg/m^3.
     /// @return Gauge pressure `B*((density/rho0)^gamma - 1)` in Pa. The caller checks finiteness.
-    real pressure(real density) const;
+    KOKKOS_INLINE_FUNCTION real pressure(real density) const {
+        // log1p and expm1 retain small pressure perturbations near equilibrium.
+        const real reference = parameters_.reference_density;
+        const real difference = density - reference;
+        const real log_ratio = Kokkos::abs(difference) <= real{.5} * reference
+                                   ? Kokkos::log1p(difference / reference)
+                                   : Kokkos::log(density / reference);
+        return bulk_modulus_ * Kokkos::expm1(parameters_.gamma * log_ratio);
+    }
     /// @brief Invert the Tait law for a reconstructed wall pressure.
     /// @param pressure Gauge pressure in Pa. Positive density requires `pressure > -B`.
     /// @return Density `rho0*(1 + pressure/B)^(1/gamma)` in kg/m^3. The caller checks its range.
-    real density_from_pressure(real pressure) const;
+    KOKKOS_INLINE_FUNCTION real density_from_pressure(real pressure) const {
+        return parameters_.reference_density *
+               Kokkos::exp(Kokkos::log1p(pressure / bulk_modulus_) / parameters_.gamma);
+    }
 
    private:
     /// Material constants used by both conversions.

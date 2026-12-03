@@ -21,10 +21,10 @@ if(NEXORA_ENABLE_DOUBLE_PRECISION)
 endif()
 
 if(DEFINED NEXORA_GPU_BACKEND)
-    message(FATAL_ERROR "NEXORA_GPU_BACKEND was removed; select a verified local Kokkos package with Kokkos_DIR. This slice supports Serial only.")
+    message(FATAL_ERROR "NEXORA_GPU_BACKEND was removed; select a verified local Kokkos package with Kokkos_DIR.")
 endif()
 if(DEFINED CMAKE_CUDA_ARCHITECTURES)
-    message(FATAL_ERROR "This CPU slice does not accept CMAKE_CUDA_ARCHITECTURES; GPU profiles require separate implementation and validation.")
+    message(FATAL_ERROR "This CXX profile inherits its architecture from Kokkos; remove CMAKE_CUDA_ARCHITECTURES.")
 endif()
 
 # NexoraConfig.cmake.in uses this same version when consumers find Kokkos.
@@ -48,10 +48,19 @@ endfunction()
 nexora_local_package_paths("kokkos-${nexora_kokkos_version}" nexora_kokkos_local_paths)
 
 set(Kokkos_LAUNCH_COMPILER OFF)
+set(nexora_requested_kokkos_dir "${Kokkos_DIR}")
 find_package(Kokkos ${nexora_kokkos_version} EXACT CONFIG REQUIRED
     PATHS ${nexora_kokkos_local_paths})
 include(cmake/NexoraKokkos.cmake)
 nexora_validate_kokkos()
+if(NOT nexora_kokkos_devices STREQUAL "SERIAL" AND NOT nexora_requested_kokkos_dir PATH_EQUAL Kokkos_DIR)
+    unset(Kokkos_DIR CACHE)
+    message(FATAL_ERROR "This profile requires an explicit matching Kokkos_DIR.")
+endif()
+
+if("CUDA" IN_LIST nexora_kokkos_devices)
+    nexora_pin_cuda_environment()
+endif()
 
 if(NEXORA_ENABLE_MPI)
     include(cmake/NexoraMPI.cmake)
@@ -118,6 +127,10 @@ install(FILES
     "${PROJECT_BINARY_DIR}/NexoraConfigVersion.cmake"
     "${PROJECT_SOURCE_DIR}/cmake/NexoraKokkos.cmake"
     DESTINATION "${nexora_package_dir}")
+
+if("CUDA" IN_LIST nexora_kokkos_devices)
+    install(FILES cmake/NexoraCudaEnvironment.sh DESTINATION "${nexora_package_dir}")
+endif()
 
 include(cmake/NexoraTargetGraph.cmake)
 nexora_write_target_graph("${PROJECT_BINARY_DIR}/nexora-target-graph.json")

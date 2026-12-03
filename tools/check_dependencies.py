@@ -75,6 +75,7 @@ SPECIAL_TEST_LINKS = {
     "nexora_reference_resource_tests": {KOKKOS_TEST_MAIN, *REFERENCE_TEST_LINKS},
     "nexora_sph_tests": {KOKKOS_TEST_MAIN, *SPH_LEAF_LINKS, "nexora_prescribed_motion"},
     "nexora_sph_tank_trajectory": SPH_LEAF_LINKS,
+    "nexora_sph_cell_grid_measurement": {"nexora_methods_sph"},
     "nexora_transport_tests": {KOKKOS_TEST_MAIN, "nexora_data"},
     "nexora_transport_receive_tests": {KOKKOS_TEST_MAIN, "nexora_data"},
     "nexora_serial_irregular_measurement": {"nexora_data"},
@@ -118,11 +119,13 @@ SOLVER_ERRORS_HEADER = Path("src/solver/SolverErrors.hpp")
 SOLVER_ERRORS_TEST = Path("tests/solver/solver_error_tests.cpp")
 SOLVER_ERRORS_HOST_DIRS = {SPH_METHOD_DIR, SPH_PARTICIPANT_DIR, ("src", "participants", "reference")}
 SPH_CELL_GRID_TEST = Path("tests/methods/sph/cell_grid_tests.cpp")
+SPH_GRID_MEASUREMENT = SPH_CELL_GRID_TEST.with_name("cell_grid_measurement.cpp")
 RESOURCE_BUDGET_HEADER = "participants/ResourceBudget.hpp"
 RESOURCE_BUDGET_CONSUMERS = {
     Path("src/participants/reference/Participant.hpp"),
     Path(*SPH_PARTICIPANT_DIR) / "Geometry3D.hpp",
     SPH_CELL_GRID_TEST,
+    SPH_GRID_MEASUREMENT,
 }
 SPH_ADAMI_TEST = SPH_CELL_GRID_TEST.with_name("adami_wall_tests.cpp")
 SPH_ADAMI_HEADER = "methods/sph/AdamiWallPressure3D.hpp"
@@ -134,10 +137,12 @@ SPH_ADAMI_CONSUMERS = {
 }
 SPH_PRESSURE_TEST = SPH_CELL_GRID_TEST.with_name("pressure_3d_tests.cpp")
 SPH_VERLET_TEST = SPH_CELL_GRID_TEST.with_name("verlet_window_tests.cpp")
+SPH_WALL_BACKEND_TEST = SPH_CELL_GRID_TEST.with_name("wall_backend_tests.cpp")
 SPH_MOVING_WALL_HEADER = "methods/sph/PrescribedMovingWall3D.hpp"
 PRESCRIBED_MOTION_HEADER = Path("apps/prescribed_motion/PrescribedMotion.hpp")
 SPH_MOVING_WALL_CONSUMERS = {
     PRESCRIBED_MOTION_HEADER,
+    SPH_WALL_BACKEND_TEST,
     Path("src") / SPH_MOVING_WALL_HEADER,
     (Path("src") / SPH_MOVING_WALL_HEADER).with_suffix(".cpp"),
     Path(*SPH_PARTICIPANT_DIR) / "WcsphStep3D.hpp",
@@ -150,6 +155,7 @@ SPH_TANK_TRAJECTORY = SPH_CELL_GRID_TEST.with_name("hydrostatic_trajectory.cpp")
 SPH_TARGET_DIRS = {
     "nexora_sph_tests": SPH_CELL_GRID_TEST.parent,
     "nexora_sph_tank_trajectory": SPH_TANK_TRAJECTORY.parent,
+    "nexora_sph_cell_grid_measurement": SPH_GRID_MEASUREMENT.parent,
 }
 SPH_PRESSURE_ORACLE = SPH_CELL_GRID_TEST.with_name("wcsph_oracle.hpp")
 SPH_WINDOW_TESTS = {SPH_ADAMI_TEST,
@@ -170,7 +176,7 @@ KOKKOS_VIEW_PROBE_CONSUMERS = {Path("tests/kokkos/kokkos_tests.cpp"),
 # These test-tree sources are also compiled by standalone programs.
 STANDALONE_TEST_SOURCES = {
     SERIAL_IRREGULAR_MEASUREMENT, STRUCTURE_FIXTURE, Path("tests/kokkos/view_probe.hpp"),
-    SPH_TANK_TRAJECTORY, SPH_TANK_FIXTURE,
+    SPH_TANK_TRAJECTORY, SPH_TANK_FIXTURE, SPH_GRID_MEASUREMENT,
     Path("tests/reference/cli_oracle.cpp"),
 }
 PRIVATE_DATA_HEADERS = {
@@ -198,6 +204,8 @@ def check_link_policy(name: str, links: list[str]) -> list[str]:
         allowed = ALLOWED_LINKS[name]
     elif name in SPECIAL_TEST_LINKS:
         allowed = SPECIAL_TEST_LINKS[name]
+        if name == "nexora_sph_cell_grid_measurement":
+            allowed = allowed | {"CUDA::nvtx3"}
     else:
         allowed = TEST_LINKS
     errors = [f"{name}: forbidden direct dependency on {link}" for link in links
@@ -216,7 +224,7 @@ def check_kokkos_header(relative: Path, scope: str, module: str, header: str) ->
             or (scope == "src" and module == "data")
             or (scope == "src" and relative.parts[:3] == ("src", "methods", "reference"))
             or relative.parts[:3] in {SPH_METHOD_DIR, SPH_PARTICIPANT_DIR}
-            or relative in {SPH_CELL_GRID_TEST, SPH_PRESSURE_TEST, SPH_GRID_ORACLE,
+            or relative in {SPH_CELL_GRID_TEST, SPH_GRID_MEASUREMENT, SPH_PRESSURE_TEST, SPH_GRID_ORACLE,
                             SPH_TANK_TRAJECTORY, *SPH_WINDOW_TESTS}
             or relative in STRUCTURE_STATE_SOURCES
             or (scope == "tests" and relative.parts[:2] in {
@@ -310,7 +318,7 @@ def check_internal_include(relative: Path, scope: str, header: str,
             return []
         return [f"{relative}: {header} is private to WCSPH pressure and integration regressions"]
     if parts[-1] == SPH_GRID_ORACLE.name:
-        if relative in {SPH_CELL_GRID_TEST, SPH_PRESSURE_ORACLE,
+        if relative in {SPH_CELL_GRID_TEST, SPH_GRID_MEASUREMENT, SPH_WALL_BACKEND_TEST, SPH_PRESSURE_ORACLE,
                         SPH_TANK_TRAJECTORY, SPH_TANK_FIXTURE, *SPH_WINDOW_TESTS}:
             return []
         return [f"{relative}: {header} is private to the 3D SPH regression tests"]
@@ -351,6 +359,7 @@ def check_internal_include(relative: Path, scope: str, header: str,
                 or (relative in {SPH_PRESSURE_TEST, SPH_PRESSURE_ORACLE, SPH_TANK_FIXTURE,
                                     SPH_HYDROSTATIC_INITIAL_TEST}
                     and parts == ["methods", "sph", "Pressure3D.hpp"])
+                or (relative == SPH_WALL_BACKEND_TEST and parts == ["methods", "sph", "Continuity3D.hpp"])
                 or (relative == SPH_CONTINUITY_TEST and parts[:2] == ["methods", "sph"]
                     and parts[2:] in (["Continuity3D.hpp"], ["Verlet3D.hpp"]))
                 or (relative in SPH_PARTICIPANT_CONSUMERS
@@ -419,6 +428,8 @@ def check_source_includes(relative: Path, scope: str, module: str, allowed: set[
         header_name = header.replace("\\", "/").split("/")[-1]
         if (scope, module) != ("apps", "nexora") and PLATFORM_HEADER.fullmatch(header_name):
             errors.append(f"{relative}: CUDA/MPI header {header} belongs in the optional CLI")
+        if header_name.casefold() == "nvtoolsext.h" and relative != SPH_GRID_MEASUREMENT:
+            errors.append(f"{relative}: NVTX profiling belongs in the SPH grid measurement")
     return errors
 
 
@@ -478,6 +489,10 @@ def policy_self_test() -> list[str]:
     cli_links = ["nexora_core", "nexora_simulation", "nexora_participants_reference", "Kokkos::kokkos"]
     if check_link_policy("nexora", cli_links + ["MPI::MPI_C"]):
         failures.append("checker self-test failed to allow the CLI's optional MPI diagnostic")
+    if check_link_policy("nexora_sph_cell_grid_measurement", ["nexora_methods_sph", "CUDA::nvtx3"]):
+        failures.append("checker self-test failed to allow the grid measurement's optional NVTX markers")
+    if not check_link_policy("nexora_methods_sph", [*ALLOWED_LINKS["nexora_methods_sph"], "CUDA::nvtx3"]):
+        failures.append("checker self-test failed to keep NVTX out of the SPH production target")
     if not check_link_policy("nexora", cli_links + ["nexora_methods_reference"]):
         failures.append("checker self-test failed to reject a direct CLI method target dependency")
     for target in ("nexora_methods_sph", "nexora_participants_sph"):

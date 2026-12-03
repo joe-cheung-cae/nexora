@@ -108,7 +108,8 @@ struct WcsphTestAccess {
         return participant.budget_.reserve(bytes);
     }
 
-    static FieldStamp stamp(const WcsphParticipant3D& participant) {
+    template <class ExecSpace>
+    static FieldStamp stamp(const BasicWcsphParticipant3D<ExecSpace>& participant) {
         return participant.accepted_->stamp;
     }
     static double maximum_step(const WcsphParticipant3D& participant) {
@@ -120,13 +121,22 @@ struct WcsphTestAccess {
         for (std::size_t row = 0; row < rows.extent(0); ++row) result.push_back(rows(row));
         return result;
     }
-    static std::array<std::vector<real>, 2> rates(const WcsphParticipant3D& participant) {
+    template <class ExecSpace>
+    static std::array<std::vector<real>, 2> rates(
+        const BasicWcsphParticipant3D<ExecSpace>& participant) {
         const auto& state = *participant.accepted_;
+        const auto host_copy = [&](const auto& values) {
+            auto host = Kokkos::create_mirror_view(values);
+            Kokkos::deep_copy(*participant.exec_, host, values);
+            participant.exec_->fence("sph.test.continuity_readback_ready");
+            return host;
+        };
+        const auto previous = host_copy(state.history.density_rate);
+        const auto current = host_copy(state.density_rate);
         std::array<std::vector<real>, 2> result;
-        for (std::size_t row = 0; row < state.history.density_rate.extent(0); ++row)
-            result[0].push_back(state.history.density_rate(row));
-        for (std::size_t row = 0; row < state.density_rate.extent(0); ++row)
-            result[1].push_back(state.density_rate(row));
+        for (std::size_t row = 0; row < previous.extent(0); ++row)
+            result[0].push_back(previous(row));
+        for (std::size_t row = 0; row < current.extent(0); ++row) result[1].push_back(current(row));
         return result;
     }
     struct WallGroupValue {
@@ -200,7 +210,8 @@ struct CommittedSample {
     std::vector<sph::CommittedRow3D> rows;
 };
 
-CommittedSample committed(const sph::WcsphParticipant3D& participant) {
+template <class ExecSpace>
+CommittedSample committed(const sph::BasicWcsphParticipant3D<ExecSpace>& participant) {
     CommittedSample result{WcsphTestAccess::stamp(participant), {}};
     const auto status = participant.visit_committed_rows(
         [&](sph::CommittedRow3D row) { result.rows.push_back(row); });
@@ -559,13 +570,43 @@ TEST(SphVerlet, UnequalMassTrajectoryMatchesIndependentCsrAndMomentum) {
     record("trajectory_max_az_error", maximum.acceleration[2]);
     ASSERT_TRUE(simulation.finalize().ok());
 }
+#ifdef KOKKOS_ENABLE_CUDA
+TEST(SphVerlet, StagingOnPartitionedCudaInstanceRetainsCopiesWithinBudget) {
+    const Kokkos::Cuda base;
+    const auto [exec] = Kokkos::Experimental::partition_space(base, 1);
+    ASSERT_FALSE(exec == base);
+    const sph::Values source("staging input", 2);
+    source(0) = .25;
+    source(1) = 7;
+    const auto bytes = source.span() * sizeof(real);
+    detail::ResourceBudget budget({0, 2 * bytes});
+    {
+        const auto upload = sph::stage_copy<Kokkos::CudaSpace>(exec, source, budget);
+        ASSERT_TRUE(upload.ok()) << upload.status().message();
+        const auto& device = upload.value().view;
+        const auto alias = sph::stage_copy<Kokkos::CudaSpace>(exec, device, budget);
+        ASSERT_TRUE(alias.ok());
+        EXPECT_EQ(alias.value().view.data(), device.data());
+        EXPECT_EQ(budget.usage().controlled_bytes, bytes);
+        const auto host = sph::stage_copy<Kokkos::HostSpace>(exec, device, budget);
+        ASSERT_TRUE(host.ok()) << host.status().message();
+        EXPECT_EQ(budget.usage().controlled_bytes, 2 * bytes);
+        EXPECT_EQ(sph::stage_copy<Kokkos::HostSpace>(exec, device, budget).status().code(),
+                  StatusCode::resource_exhausted);
+        EXPECT_EQ(host.value().view(0), source(0));
+        EXPECT_EQ(host.value().view(1), source(1));
+    }
+    EXPECT_EQ(budget.usage().controlled_bytes, 0u);
+}
+#endif
+
 TEST(SphVerlet, GridCapacityFailurePreservesRowsAndTime) {
     const sph::WcsphVerletParameters parameters{{1, .25, 3}, .5};
     const Trajectory initial{{{{.125, 0, 0}, 1, 11, 0}, {{3.875, 0, 0}, 1, 22, 0}},
                              {{11, {-.5, 0, 0}}, {22, {.5, 0, 0}}}};
     Fields fields(initial.particles);
-    sph::WcsphParticipant3D participant(fields.get(), 2, parameters, input_velocity(initial),
-                                        seed_density(initial.particles));
+    sph::BasicWcsphParticipant3D<Kokkos::DefaultExecutionSpace> participant(
+        fields.get(), 2, parameters, input_velocity(initial), seed_density(initial.particles));
     Simulation simulation(participant);
     ASSERT_TRUE(simulation.initialize().ok());
     const auto before = committed(participant);
@@ -3173,6 +3214,205 @@ void expect_mixed_rows(const CommittedSample& actual, const Trajectory& fluid,
         EXPECT_EQ(row.pressure_acceleration[2], 0);
     }
 }
+
+#if defined(KOKKOS_ENABLE_OPENMP) || defined(KOKKOS_ENABLE_CUDA)
+TEST(SphVerlet, ConfiguredExecutionMatchesSerialThroughSimulationAndRetry) {
+    using Exec = Kokkos::DefaultExecutionSpace;
+    RecordProperty("execution_space", Exec::name());
+    RecordProperty("execution_concurrency", Exec{}.concurrency());
+    const Trajectory initial{{{{1.99, 0, 0}, 1, 90, 0}, {{1.5, 0, 0}, 2, 20, 0}},
+                             {{90, {.5, 0, 0}}, {20, {.25, 0, 0}}},
+                             {{90, 1.25}, {20, 1.125}}};
+    const std::vector<Particle> fixed_particles{{{3.25, 0, 0}, 1, 30, 1}};
+    const std::vector<Particle> moving_particles{{{.5, 0, 0}, 1, 40, 1}, {{.75, 0, 0}, 1, 50, 1}};
+    const Fields fluid(initial.particles), fixed(fixed_particles), moving(moving_particles);
+    constexpr double gravity = .03125;
+    const sph::WcsphVerletParameters parameters{{1, .5, 1}, .125, {gravity, 0, 0}};
+    sph::Values density("backend.rho", 2);
+    density(0) = 1.25;
+    density(1) = 1.125;
+    sph::Velocity3D velocity("backend.velocity", 2);
+    velocity(0, 0) = .5;
+    velocity(1, 0) = .25;
+    const auto groups = [&](double rejected_phase, double rejected_acceleration_phase) {
+        auto prescribed = stationary_motion(.25);
+        prescribed.motion = [rejected_phase, rejected_acceleration_phase](
+                                WallTime, double phase) -> Result<WallMotion> {
+            WallMotion motion;
+            motion.translation[0] = .75 * phase + .0625 * phase * phase;
+            motion.velocity[0] = .75 + .125 * phase;
+            motion.acceleration[0] = .125;
+            if (phase == rejected_phase)
+                motion.velocity[0] = std::numeric_limits<real>::infinity();
+            if (phase == rejected_acceleration_phase)
+                motion.acceleration[0] = std::numeric_limits<real>::infinity();
+            return motion;
+        };
+        return WallGroups{{1, wall_fields(fixed), std::nullopt},
+                          {2, wall_fields(moving), prescribed}};
+    };
+    constexpr double dt = .0625;
+    constexpr double failed_small = 3 * dt / 4;
+    sph::BasicWcsphParticipant3D<Exec> participant(fluid.get(), 32, parameters, velocity, density,
+                                                   groups(3 * dt, 2 * dt + failed_small));
+    sph::BasicWcsphParticipant3D<Kokkos::Serial> reference(fluid.get(), 32, parameters, velocity,
+                                                           density, groups(-1, -1));
+    Simulation simulation(participant), serial(reference);
+    ASSERT_TRUE(simulation.initialize().ok());
+    ASSERT_TRUE(serial.initialize().ok());
+    const auto snapshot = [](const auto& solver) {
+        std::map<std::uint64_t, sph::CommittedRow3D> result;
+        const auto status =
+            solver.visit_committed_rows([&](auto row) { result.emplace(row.id, row); });
+        EXPECT_TRUE(status.ok()) << status.message();
+        return result;
+    };
+    Trajectory independent = initial;
+    double independent_time{};
+    TrajectoryErrors maximum_error;
+    long double maximum_rate_error{}, maximum_cfl_error{};
+    const auto compare = [&] {
+        const auto boundary =
+            mixed_boundary_at(fixed_particles, moving_particles, independent_time);
+        const auto sample = committed(participant);
+        ASSERT_NO_FATAL_FAILURE(expect_mixed_rows(sample, independent, boundary, gravity));
+        const auto force = mixed_boundary_force(independent, boundary, gravity);
+        auto sources = independent.particles;
+        sources.insert(sources.end(), boundary.walls.begin(), boundary.walls.end());
+        auto all_velocity = independent.velocity;
+        all_velocity.insert(boundary.velocity.begin(), boundary.velocity.end());
+        const auto rates = WcsphTestAccess::rates(participant);
+        ASSERT_EQ(rates[1].size(), sample.rows.size());
+        for (std::size_t i = 0; i < sample.rows.size(); ++i) {
+            const auto& row = sample.rows[i];
+            const auto particle =
+                std::find_if(independent.particles.begin(), independent.particles.end(),
+                             [&](const Particle& p) { return p.id == row.id; });
+            ASSERT_NE(particle, independent.particles.end());
+            const auto rate = density_rate(*particle, sources, all_velocity);
+            EXPECT_NEAR(rates[1][i], rate, 32 * std::numeric_limits<real>::epsilon());
+            maximum_rate_error = std::max(maximum_rate_error, std::abs(rates[1][i] - rate));
+            maximum_error.position = std::max(
+                maximum_error.position,
+                std::abs(static_cast<long double>(row.position[0]) - particle->position[0]));
+            maximum_error.velocity = std::max(maximum_error.velocity,
+                                              std::abs(static_cast<long double>(row.velocity[0]) -
+                                                       independent.velocity.at(row.id)[0]));
+            maximum_error.density = std::max(
+                maximum_error.density,
+                std::abs(static_cast<long double>(row.density) - independent.density.at(row.id)));
+            maximum_error.pressure = std::max(
+                maximum_error.pressure,
+                std::abs(static_cast<long double>(row.pressure) - force.pressure.at(row.id)));
+            maximum_error.acceleration[0] =
+                std::max(maximum_error.acceleration[0],
+                         std::abs(static_cast<long double>(row.pressure_acceleration[0]) -
+                                  force.acceleration.at(row.id)));
+        }
+        const auto acoustic = independent_acoustic_step(independent.velocity, parameters);
+        EXPECT_LT(acoustic,
+                  .25);  // Exercise the acoustic CFL, rather than only the wall sample cap.
+        constexpr real tolerance = 64 * std::numeric_limits<real>::epsilon();
+        EXPECT_NEAR(participant.time_constraint().maximum_step, acoustic, tolerance);
+        maximum_cfl_error =
+            std::max(maximum_cfl_error,
+                     std::abs(static_cast<long double>(participant.time_constraint().maximum_step) -
+                              acoustic));
+        EXPECT_EQ(sample.stamp.time.physical_time, independent_time);
+        const auto rows = snapshot(participant), expected = snapshot(reference);
+        ASSERT_EQ(rows.size(), expected.size());
+        for (const auto& [id, row] : rows) {
+            const auto& other = expected.at(id);
+            EXPECT_NEAR(row.density, other.density, tolerance);
+            EXPECT_NEAR(row.pressure, other.pressure, tolerance);
+            for (int k = 0; k < 3; ++k) {
+                EXPECT_NEAR(row.position[k], other.position[k], tolerance);
+                EXPECT_NEAR(row.velocity[k], other.velocity[k], tolerance);
+                EXPECT_NEAR(row.pressure_acceleration[k], other.pressure_acceleration[k],
+                            tolerance);
+            }
+        }
+        for (auto id : {30u, 40u, 50u}) {
+            const auto wall = checked(participant.read_committed_wall(id));
+            EXPECT_EQ(wall, checked(reference.read_committed_wall(id)));
+            const auto expected_wall = std::find_if(boundary.walls.begin(), boundary.walls.end(),
+                                                    [&](const Particle& p) { return p.id == id; });
+            ASSERT_NE(expected_wall, boundary.walls.end());
+            EXPECT_EQ(wall.position, expected_wall->position);
+            EXPECT_EQ(wall.phase, id == 30 ? 0 : independent_time);
+        }
+        EXPECT_NEAR(participant.time_constraint().maximum_step,
+                    reference.time_constraint().maximum_step, tolerance);
+    };
+    ASSERT_NO_FATAL_FAILURE(compare());
+    for (int step = 0; step < 2; ++step) {
+        const auto before = mixed_boundary_at(fixed_particles, moving_particles, independent_time);
+        const auto after =
+            mixed_boundary_at(fixed_particles, moving_particles, independent_time + dt);
+        independent = mixed_boundary_step(independent, before, after, gravity, dt).end;
+        independent_time += dt;
+        ASSERT_TRUE(simulation.run(dt).ok());
+        ASSERT_TRUE(serial.run(dt).ok());
+        ASSERT_NO_FATAL_FAILURE(compare());
+    }
+    EXPECT_EQ(simulation.time().accepted_steps, 2u);
+    EXPECT_GT(snapshot(participant).at(90).position[0], 2);
+    const auto before = snapshot(participant);
+    const auto before_stamp = WcsphTestAccess::stamp(participant);
+    const auto before_rates = WcsphTestAccess::rates(participant);
+    const auto before_bound = participant.time_constraint().maximum_step;
+    std::map<std::uint64_t, sph::WallValue3D> before_walls;
+    for (auto id : {30u, 40u, 50u})
+        before_walls.emplace(id, checked(participant.read_committed_wall(id)));
+    const auto failed = simulation.run(dt);
+    EXPECT_EQ(failed.code(), StatusCode::numerical_failure);
+    EXPECT_EQ(simulation.time().accepted_steps, 2u);
+    EXPECT_EQ(simulation.time().accepted_time, 2 * dt);
+    EXPECT_EQ(snapshot(participant), before);
+    const auto check_rollback = [&] {
+        EXPECT_EQ(WcsphTestAccess::stamp(participant), before_stamp);
+        EXPECT_EQ(WcsphTestAccess::rates(participant), before_rates);
+        EXPECT_EQ(participant.time_constraint().maximum_step, before_bound);
+        EXPECT_EQ(snapshot(participant), before);
+        for (const auto& [id, wall] : before_walls)
+            EXPECT_EQ(checked(participant.read_committed_wall(id)), wall);
+    };
+    ASSERT_NO_FATAL_FAILURE(check_rollback());
+    // A failed Simulation is terminal. The participant's accepted state remains available
+    // for the existing direct retry contract, including a later Adami preparation failure.
+    EXPECT_EQ(participant.step({2 * dt, 2 * dt + failed_small, failed_small}).code(),
+              StatusCode::numerical_failure);
+    ASSERT_NO_FATAL_FAILURE(check_rollback());
+    const double small = dt / 2;
+    independent =
+        mixed_boundary_step(
+            independent, mixed_boundary_at(fixed_particles, moving_particles, independent_time),
+            mixed_boundary_at(fixed_particles, moving_particles, independent_time + small), gravity,
+            small)
+            .end;
+    independent_time += small;
+    ASSERT_TRUE(participant.step({2 * dt, 2 * dt + small, small}).ok());
+    ASSERT_TRUE(serial.run(small).ok());
+    ASSERT_NO_FATAL_FAILURE(compare());
+    EXPECT_EQ(simulation.time().accepted_time, 2 * dt);
+    EXPECT_EQ(simulation.time().accepted_steps, 2u);
+    const auto record_error = [&](const char* name, long double error) {
+        std::ostringstream text;
+        text << std::scientific << std::setprecision(16) << error;
+        RecordProperty(name, text.str());
+    };
+    record_error("independent_position_error", maximum_error.position);
+    record_error("independent_velocity_error", maximum_error.velocity);
+    record_error("independent_density_error", maximum_error.density);
+    record_error("independent_pressure_error", maximum_error.pressure);
+    record_error("independent_acceleration_error", maximum_error.acceleration[0]);
+    record_error("independent_continuity_error", maximum_rate_error);
+    record_error("independent_cfl_error", maximum_cfl_error);
+    ASSERT_TRUE(simulation.finalize().ok());
+    ASSERT_TRUE(serial.finalize().ok());
+    EXPECT_EQ(participant.resource_usage().controlled_bytes, 0u);
+}
+#endif
 
 TEST(SphVerlet, MovingWallGroupsPreserveIdentityAcrossPermutations) {
     constexpr double dt = .25, gravity = .03125;

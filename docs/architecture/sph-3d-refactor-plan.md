@@ -2,7 +2,7 @@
 
 ## 现行单求解器契约
 
-内部 `WcsphParticipant3D` 在单进程 Kokkos Serial 上同步推进三维流体。调用方按输入粒子顺序给出流体粒子的初始位置、质量、稳定 ID、速度和密度。流体输入须全部为 owned 粒子，可另设固定壁或规定运动壁。应用经 `Simulation::initialize()`、`run(steps)`（或 `run(dt, count)`）和 `finalize()` 管理生命周期。每个请求与直接调用 `ParticipantIF::step(interval)` 共用同一准入检查。[参与者接口](../../src/participants/sph/WcsphParticipant3D.hpp) · [同步推进接口](../../include/nexora/participant/ParticipantIF.hpp)
+内部 `BasicWcsphParticipant3D<ExecSpace>` 在选定的 Kokkos 实例上同步推进三维流体。`WcsphParticipant3D` 是所选 CPU 配置的入口。CUDA 构建可在应用装配时显式实例化 `Kokkos::Cuda`，流体状态留在设备，规定壁运动在主机采样，读回使用有预算的镜像并等待复制完成。调用方按输入粒子顺序给出流体粒子的初始位置、质量、稳定 ID、速度和密度。流体输入须全部为 owned 粒子，可另设固定壁或规定运动壁。应用经 `Simulation::initialize()`、`run(steps)`（或 `run(dt, count)`）和 `finalize()` 管理生命周期。每个请求与直接调用 `ParticipantIF::step(interval)` 共用同一准入检查。[参与者接口](../../src/participants/sph/WcsphParticipant3D.hpp) · [同步推进接口](../../include/nexora/participant/ParticipantIF.hpp)
 
 ### 步长与时间积分
 
