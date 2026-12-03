@@ -12,6 +12,24 @@
 
 验证脚本依次执行配置、编译、依赖图检查、测试和独立 Decimal oracle。最后由包测试执行干净安装、搬迁、独立消费者构建与运行，并检查拒绝路径。GitHub Actions 的 Linux Serial job 用 `unshare --net` 创建隔离网络命名空间，降回 runner 用户执行验证。Windows Serial 和 MPI smoke job 使用本地依赖。
 
+### 可选 API 文档验证
+
+Linux GCC 13 / Release job 复用已有 Serial 构建和安装消费测试，在同一禁网环境先验证缺少 Doxygen，再生成和检查 float、double 两份公开手册和一份 float 维护者手册。CI 复跑入口是 [workflow](../../.github/workflows/ci.yml) 中的 `ci_doxygen.sh prepare` 和 `ci_doxygen.sh verify`。前者联网缓存 Ubuntu 发行包，后者在 `unshare --net` 中运行。运行后查阅 `Linux GCC-Release-validation/doxygen/` 工件中的签名索引、制品摘要、工具版本、命令日志与 `docs-validation.json`。三份 HTML 由 `Nexora-API-manuals` 工件保存。[本地复跑步骤](../../CONTRIBUTING.md#api-documentation) · [发行包锁与许可](../../third_party/README.md#doxygen-ci-provenance)
+
+本次开发验证在 macOS 27.2.1 arm64、AppleClang 21.0.0.21000401、CMake 4.4.3、Ninja 1.13.2 和 Serial Kokkos 5.2.2 上执行。默认关闭文档，构建、搬迁安装与 3 个消费者均通过。单独开启文档时，缺工具配置返回 1 并指出缺少 `DOXYGEN_EXECUTABLE`。另用 CI 的搜索范围复验，即使原 PATH 提供了可运行的 Doxygen，独立探针也能证实该范围内没有工具。
+
+从 `2026-11-25T16:15:23+08:00` 至 `2026-11-25T16:15:32+08:00`，本机使用 Doxygen 1.9.8 在禁网沙箱中执行了 float 和 double 文档验收。工具由无本地补丁的官方源码归档 `doxygen-1.9.8.src.tar.gz`（SHA-256 `05e3d228e8384b5f3af9c8fd6246d22804acb731a3a24ce285c8986ed7e14f62`）编译。float 配置和普通构建后均无首页，显式目标生成首页。两种精度的索引、正文、成员可见性和实际别名均通过检查。两个错误注释样例各返回 1，分别指出错写的参数和无法解析的引用。`2026-11-25T16:15:44+08:00`，离线 Chromium 148 从两份本地首页分别打开了 ReadField 正文并跳转到 protected do_step 锚点。此记录的 Linux GCC 13 / Release、APT 签名校验和 `unshare --net` 执行证据待 CI 首次运行补充。
+
+维护者手册在上述 macOS arm64 / Doxygen 1.9.8 环境完成本地验证。`2026-11-25T16:28:47+08:00`，离线 Chromium 148 从 `ParticipantIF` 和 `SolidWallBoundary3D` 的本地 PNG 继承图进入四个派生类，核对了返回基类的链接及 WCSPH 私有成员表。`2026-11-25T16:30:25+08:00`，最终 HTML/XML 通过双向继承边、六幅类图、`budget_`、`step_` 和 `accepted_` 的类型及访问级别检查。普通构建和单独生成公开手册均未生成维护者首页；单独构建 `nexora_internal_docs` 后公开手册仍通过范围检查。Linux GCC Release 的新增检查待 CI 实跑。
+
+维护者类页面已增加 Graphviz 协作图。`2026-11-25T16:37:04+08:00`，Doxygen 1.9.8 和 Graphviz 16.1.0 在上述 macOS Serial 环境通过禁网验证，核对了 Simulation 的两条成员关联、节点链接、本地图例和无协作图的 TimeState。正常查找范围没有 `dot` 时，普通构建和公开手册仍可生成，显式内部目标报告缺少 Graphviz。`2026-11-25T16:39:40+08:00`，离线 Chromium 148 验证了更新后的协作图、字段类型链接和搜索结果。Simulation 与 WcsphParticipant3D 的字段表在 390 像素视口内可读，宽图可单独横向滚动。Linux runner 的 Graphviz 供应及渲染待 CI 执行。
+
+维护者手册的继承图和协作图现使用本地 UML SVG。Doxygen 1.9.8 在 UML 模式下隐藏原生图例入口，也会给没有关系边的类生成单节点协作图。内部目标在有关系的图下链接到手册的 UML 图例，并从类页面移除无边的协作图。`2026-11-25T16:52:46+08:00`，离线 Chromium 148 从本地 HTML 读到类框内的 `- bool operation_active_` 和 `+ double accepted_time`，沿 `participant_`、`time_` 关联进入目标页，并验证了 ParticipantIF 与 WcsphParticipant3D 的双向继承导航。在 390 像素视口中，两页的成员表宽度均为 361 像素，宽图可在各自区域横向滚动。
+
+`2026-11-25T16:53:47+08:00`，新的 macOS Serial 禁网构建通过 `tools/validate_docs.py`。检查覆盖六张 SVG 继承图、类框中的字段与访问符、WCSPH 的全部 16 个私有字段及三个关键字段的声明类型。float 和 double 公开手册均通过精度、契约和可见性检查，两个错误注释样例均按预期失败。此次 UML 验证限于本机，Linux CI 待运行。
+
+同页双图在上述本地工具链完成复验。`2026-11-25T17:06:00+08:00`，按 XML 索引核查了 100 个类型页面，共有 8 对继承图和 46 对协作图。每对图的节点、边、成员标签和本地类型链接一致，简图位于对应详图之前。离线 Chromium 在两种图上分别点击了 ParticipantIF 的两个派生类、Simulation 的两个关联类型，并在 390 像素视口核查了 WCSPH 的四幅图和 16 行私有成员表。独立样例在同一目录重建，成员改名后两图的边标签同步更新，移除关联后页面不再展示该对图。全新 float、double 文档目录的禁网检查和告警反例均通过。Linux CI 未执行。
+
 ## 受控 runner 实测
 
 Apple M2 Pro arm64，macOS 27.2.1 build 26B131，AppleClang `21.0.0.21000401`，CMake `4.4.3`，Ninja `1.13.2`，Python `3.14.7`。MPI 关闭。
@@ -53,6 +71,45 @@ review 发现 job 级 `env` 无法引用 `runner.temp`。工作流改为在首�
 修复后于 `2026-11-11T11:35:03+08:00` 至 `2026-11-11T11:35:25+08:00` 用工作流的实际路径设置脚本、带空格的临时路径和缓存的 Release Kokkos 安装复跑 double Release。依赖图、CTest 16/16、独立消费者 3/3、Decimal 和禁网探针均通过，日志位于 `workflow-path-retest/`。
 
 本地另用 Open MPI 5.0.10 对可选 smoke 作诊断，使用同一个 Debug Kokkos 安装及 `verify --precisions float --mpi`。在 `2026-11-11T11:32:31+08:00` 至 `2026-11-11T11:32:44+08:00` 完成配置、编译和依赖图检查。15 个运行测试通过 14 个，`nexora_mpi_smoke` 的启动器在启动 ranks 前绑定 socket 返回 `EPERM`，CTest 退出码为 8。此轮停在运行测试，日志位于 `logs-mpi-diagnostic/debug-float/ctest.log`。
+
+## 单求解器生命周期复验
+
+本轮在 macOS 27.2.1 arm64（26B131）、AppleClang 21.0.0.21000401、CMake 4.4.3、Ninja 1.13.2 和 Python 3.14.7 上执行。复用并重新校验本地 Kokkos 5.2.2 Serial-only 与 GoogleTest 1.17.0，使用匹配构建类型的依赖。Debug、Release 的验证进程均从 `2026-11-25T09:42:58+08:00` 开始，前后各十个网络探针均返回 `EPERM`。
+
+| 配置 | 常规 CTest | 搬迁包测试 | 独立消费者 | 完成时间 |
+| --- | ---: | ---: | ---: | --- |
+| Debug float | 155/155 | 1/1 | 3/3 | `2026-11-25T09:43:46+08:00` |
+| Debug double | 154/154 | 1/1 | 3/3 | `2026-11-25T09:44:33+08:00` |
+| Release float | 155/155 | 1/1 | 3/3 | `2026-11-25T09:43:37+08:00` |
+| Release double | 154/154 | 1/1 | 3/3 | `2026-11-25T09:44:12+08:00` |
+
+四组依赖图检查和 80 位 Reference Decimal oracle 均通过。源树和搬迁 CLI 验证了预排非等长步、严谨的舍入时钟与第二步数值溢出时退出 1。运行失败后未输出成功摘要。WCSPH 用例检查每次成功发布的字段与时钟、下步声学限制、运动组实际跨度、有限右端发布以及晚期数值与授权分配失败。固定 CSR 用例检查连续发布、重排、旧只读快照与预算。
+
+独立 Release double 水箱轨迹以 `n=6` 执行 601 步到 `t=2.34765625`。216 粒子均在箱内，固壁穿越数为零。四份 CSV 与上一轮本地 `final/tank-6` 记录逐字节一致。固定 CSR benchmark 在 Debug float 的 4,096 组和 Release double 的 262,144 组运行完成，包含冻结输入、重排与内置数值对照。另以 `BUILD_TESTING=OFF` 构建 Release double，正常 CLI 算例发布 3 步，晚期溢出算例退出 1。详细日志见本地 `build/single-run-acceptance/` 与 `build/single-run-validation/`。
+
+## 运动壁域宽与终点诊断复验
+
+本轮沿用上节的 macOS arm64 工具链和匹配的本地依赖，使用新的 `build/wall-review-acceptance/` 构建目录。两轮 `tools/validate_serial.py verify --require-network-blocked` 于 `2026-11-25T10:15:57+08:00` 开始。各组依赖图、Reference Decimal oracle、源树和搬迁 CLI 及独立包消费者均通过，CTest 零失败、零跳过。
+
+| 配置 | 常规 CTest | 搬迁包测试 | 独立消费者 | 完成时间 |
+| --- | ---: | ---: | ---: | --- |
+| Debug float | 158/158 | 1/1 | 3/3 | `2026-11-25T10:16:50+08:00` |
+| Debug double | 157/157 | 1/1 | 3/3 | `2026-11-25T10:17:39+08:00` |
+| Release float | 158/158 | 1/1 | 3/3 | `2026-11-25T10:16:39+08:00` |
+| Release double | 157/157 | 1/1 | 3/3 | `2026-11-25T10:17:20+08:00` |
+
+新增极值回归先在旧域宽实现上复现了向外舍入、越界推进成功及越界运动回调。修复后 Debug float 的相关定向 CTest 为 9/9。独立精确分数检查核对了极值域宽和 65,466 组有限差值的 binary64 残差。真实 WCSPH 的 `run` 在 `t=1` 发布终点后，以 `2^-54` 继续请求会返回 `invalid_argument` 和 `participant finite time domain is exhausted`，保留时钟、步数和壁样本。未耗尽时仍检查绝对端点能否推进。命令、日志及本轮变动的 SHA-256 清单见本地 `build/wall-review-evidence/`。
+
+## CLI 输出、固定时间量子、SPH 压力与安装包复验
+
+在 `9e8db57` 及工作树修复上，Apple M2 Pro（arm64）、macOS 27.2.1、AppleClang 21.0.0.21000401、CMake 4.4.3 和 Ninja 1.13.2 使用按构建类型匹配的本地 Kokkos 5.2.2 Serial 与 GoogleTest 1.17.0。两组 `tools/validate_serial.py verify --jobs 4 --require-network-blocked` 从 `2026-11-26T09:39:13+08:00` 开始，Release 于 `2026-11-26T09:41:06+08:00` 完成，Debug 于 `2026-11-26T09:41:36+08:00` 完成，退出码均为 0。
+
+float Debug、double Release、float Release、double Debug 各通过 180 项常规 CTest 和 1 项搬迁安装测试，跳过数均为 0。每组均通过依赖图检查和 80 位 Reference Decimal 对照，搬迁包的 3 个独立消费者均编译并执行成功。命令、依赖摘要、JUnit 与日志位于本机 `build/p2-audit-checks/final-debug/` 和 `build/p2-audit-checks/final-release/`。
+
+- 只读 stdout 下，旧 CLI 的 `validate`、`plan`、`run` 均写出 0 字节并退出 0。修复后均退出 1。源树和搬迁 CLI 的正常输出检查通过，`run` 与直接调用 Simulation 的输出逐字节相同。
+- 量子为 `3 × 2⁻⁵⁴` 时，步长 1 偏离最近整倍数 1/3 个量子，超过 1/8 上限。Simulation 先提交合法步长 0.75，再拒绝 `0x1.8000000000001p-1`，已发布状态、时钟和步数均保留。
+- 间距为 `1e-170` 的双精度等质量粒子在旧实现下两端加速度均为 0。修复后 x 分量分别通过 `-1.5/π` 和 `+1.5/π` 的 `EXPECT_DOUBLE_EQ` 检查，横向分量为 0。另测了极小间距的 ghost 输入校验、真正重合和支持半径截断。
+- 搬迁包对 `-DNEXORA_GPU_BACKEND=CUDA` 和 `-DNEXORA_GPU_BACKEND=` 均在配置时报出变量已移除。省略该变量的消费者成功导入 Nexora 0.2。
 
 ## 重跑
 

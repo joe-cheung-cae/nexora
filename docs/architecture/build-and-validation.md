@@ -1,6 +1,6 @@
 # Build and validation specification
 
-- Revision: `2026-11-19T13:44:51+08:00`
+- Revision: `2026-11-30T15:07:16+08:00`
 - Status: limited Serial CPU slice implemented; full [Phase 1](phase-1-design-review.md) and other profiles remain unapproved
 - Official-source verification: `2026-11-06T15:45:05+08:00` (CUDA compilation/package contract; no build or dependency acquisition)
 - Entry point: [architecture overview](overview.md); foundation contracts: [Kokkos design](kokkos-design.md)
@@ -11,7 +11,7 @@ The current CPU slice and local provisioning are described below. Later CUDA and
 
 `nexora::real`, declared in `nexora/core/Real.hpp` and included by `Types.hpp`, defaults to `float`. Set `-DNEXORA_ENABLE_DOUBLE_PRECISION=ON` to select `double`. Generated and installed `nexora/core/Config.hpp` fixes the configuration as 0/1 for both the library and its consumers; conflicting compiler-macro overrides and explicitly conflicting downstream precision requests are rejected. Precision is a package configuration, so use separate clean build and install prefixes for the two choices and rebuild consumers; do not mix headers and libraries from different configurations. An overlaid install does not remove stale files.
 
-Existing reference numerical state, parameters, operators and local transport use `real`; time values retain `double`. `FieldDescriptor` defaults to `real_scalar_type` (float32/float64 for the configured alias); explicitly typed external/integer storage must declare its actual dtype. The double reference keeps its existing thresholds; float is checked against a documented roundoff bound, and both use an independent 80-digit Decimal oracle. Current migration results are recorded in [real numerical validation](real-numerics-validation.md); [alias configuration validation](real-precision-validation.md) is the earlier evidence before numerical migration.
+Reference and SPH use `real` for physical state, material parameters, geometry, numerical operators and scratch storage. Simulation clocks, field validity intervals, requested durations, scheduling limits and wall trajectory sampling times use `double`. An integrator checks that its requested duration converts to a finite positive `real` before using it in the kernel. Routine Serial tests use float Debug and float Release. The 24³ hydrostatic tank acceptance is paused in CTest and Serial CI. Resume it in float Release with the original thresholds after introducing the high-precision SPH algorithm. Explicit double builds exercise compatibility with the optional precision. `FieldDescriptor` defaults to `real_scalar_type` (float32/float64 for the configured alias); explicitly typed external/integer storage must declare its actual dtype. The double reference keeps its existing thresholds; float is checked against a documented roundoff bound, and both use an independent 80-digit Decimal oracle. Current migration results are recorded in [real numerical validation](real-numerics-validation.md); [alias configuration validation](real-precision-validation.md) is the earlier evidence before numerical migration.
 
 ## Dependency and language lock
 
@@ -19,6 +19,7 @@ Existing reference numerical state, parameters, operators and local transport us
 | --- | --- | --- |
 | Kokkos | **5.2.2**, commit **`8e15454876298832f013ebcaf08d53825b5bda40`** | [Official release](https://github.com/kokkos/kokkos/releases/tag/5.2.2), [release commit](https://github.com/kokkos/kokkos/commit/8e15454876298832f013ebcaf08d53825b5bda40); release date shown as 2026-09-10; exact seconds/timezone were not obtained from the release summary |
 | GoogleTest | **1.17.0**, required when `BUILD_TESTING=ON` | Exact local config package with compiler-matched libraries. [Source, digest and license](../../third_party/README.md#googletest-provenance-record) · [Test development plan](googletest-development-plan.md) |
+| Lepton | Vendored host scalar subset from OpenMM **8.6.1**, commit **`b399af4725573963b46d6c1083fdcf7a37615857`** | Private prescribed-motion expression parsing and symbolic differentiation; MIT notices, fixed archive digest, file manifest and scalar-only patch in [provenance](../../third_party/lepton/README.md). No JIT, vector evaluator, thread runtime or build-time download |
 | C++ | **20**, consistent for Kokkos, Nexora and downstream consumers | Pinned [standard selection](https://github.com/kokkos/kokkos/blob/8e15454876298832f013ebcaf08d53825b5bda40/cmake/kokkos_pick_cxx_std.cmake) and [standard validation](https://github.com/kokkos/kokkos/blob/8e15454876298832f013ebcaf08d53825b5bda40/cmake/kokkos_test_cxx_std.cmake) |
 | CMake | **3.25.2+** for every Nexora target configuration | Kokkos's [top-level minimum is 3.22](https://github.com/kokkos/kokkos/blob/8e15454876298832f013ebcaf08d53825b5bda40/CMakeLists.txt), but [CUDA as a CMake language requires 3.25.2](https://github.com/kokkos/kokkos/blob/8e15454876298832f013ebcaf08d53825b5bda40/cmake/kokkos_enable_options.cmake); use one stricter project floor |
 | Generator / architecture | Ninja; 64-bit target; record exact Ninja version | Reproducible runner profile; Kokkos's pinned top-level source treats 32-bit as experimental |
@@ -28,6 +29,24 @@ Existing reference numerical state, parameters, operators and local transport us
 The official release archive SHA-256 is `d6557aaef39302282a15f9c770433d1fcdf4e961dfd6d9ed726b9d0d0f546b9f`, verified against its official manifest; the annotated tag resolves to the locked commit. See [provenance](../../third_party/README.md). `latest`, `develop`, a moving branch, and a version range are not acceptable dependency locks.
 
 The live [requirements page](https://kokkos.org/kokkos-core-wiki/get-started/requirements.html) and [configuration guide](https://kokkos.org/kokkos-core-wiki/get-started/configuration-guide.html) are useful references, but the exact commit's source takes precedence where a general documentation minimum differs. In particular, a generic CMake 3.16 claim must not override the pinned source requirements above.
+
+On MSVC, a `RelWithDebInfo` build looks for a matching import first, followed by `Release`, a CMake `NOCONFIG` export and finally an unqualified imported location. This applies to the installed Nexora libraries, Kokkos and the GoogleTest targets used by the test build. An explicit target mapping takes precedence over the consumer's default mapping, including on previously imported targets. [Package regression](../../tests/package/kokkos_mapping/CMakeLists.txt)
+
+With CMake 4.4.3 on macOS arm64, a consumer linked and ran against a prefix containing separate Debug and Release Nexora archives. The default chose both Release archives, and an explicit Debug mapping chose both Debug archives. Ninja and Ninja Multi-Config checked the selected paths with CMake 3.25.2 and 4.4.3. Windows-target generation verified the DLL and import-library paths. Native MSVC linking and execution remain unverified.
+
+## Prescribed-motion expression dependency
+
+The internal `nexora_lepton` static target is built from the checked-in scalar interpreter sources with C++20 and upstream Windows static-library macros. It is not installed or exported and does not provide numerical storage, execution policies or device kernels. Kokkos remains the required execution/storage foundation for Nexora numerical work. Prescribed-motion expressions and their symbolic derivatives are evaluated on the host; motion ownership and failure handling follow the existing `motion` boundary. Numerical validation and supported inputs are recorded in [motion validation](../../validation/sph/velocity-driven-wall-serial.md); historical tables retain their original source and toolchain scope.
+
+## Host solver error diagnostics
+
+WCSPH and Reference use native C++ `try` blocks with `NEXORA_SOLVER_CATCH` at host boundaries that return `Status` or `Result<T>`. `solver::raise` and `solver::require` preserve a domain error's status. The catch macro maps `std::bad_alloc` to `resource_exhausted` and other `std::exception` types to `execution_failure`. Callers with a separate policy for unknown exceptions can append their own `catch (...)`. [Implementation and example](host-error-handling-plan.md)
+
+The private `nexora_solver_errors` target enables `NEXORA_SOLVER_DIAGNOSTICS` in Debug and RelWithDebInfo. These configurations print a thrown domain error's file, line, function and message to standard error. Step boundaries also include the candidate step and physical time. Release compiles out call-site capture and diagnostic output. All three configurations use the same status mapping and rollback paths. [CPU presets](../../CONTRIBUTING.md#current-cpu-checks)
+
+On macOS 27.2.1 arm64 with CMake 4.4.3, Ninja 1.13.2 and Kokkos 5.2.2 Serial, AppleClang 21.0.0.21000401 passed all 203 float and 201 double CTest cases in each of the three configurations by `2026-11-30T15:07:09+08:00`. All six runs passed the dependency check and the 80-digit Decimal reference check. A rejected WCSPH density step preserved the accepted rows in each configuration. Debug and RelWithDebInfo each emitted one diagnostic at step 1 and time 0.5. Release emitted none. [Density rollback regression](../../tests/methods/sph/continuity_tests.cpp)
+
+On the same host, Homebrew GCC 16.2.0 passed all 203 float Debug CTest cases, the dependency check and the Decimal check with the default Darwin linker settings at `2026-11-30T15:06:10+08:00`. The grid-admission and moving-wall callbacks both mapped a derived allocation exception to `resource_exhausted`. [Grid admission test](../../tests/methods/sph/cell_grid_tests.cpp) · [Moving-wall test](../../tests/methods/sph/verlet_window_tests.cpp)
 
 ## Compiler baseline versus Nexora validation
 

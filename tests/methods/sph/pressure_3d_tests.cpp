@@ -1,5 +1,6 @@
 #include "wcsph_oracle.hpp"
 #include <gtest/gtest.h>
+#include <cmath>
 #include <limits>
 #include <methods/sph/Pressure3D.hpp>
 
@@ -23,7 +24,7 @@ struct PressureEvaluation {
                                    acceleration_values(row, 2)};
     }
     template <class Visitor> void for_each_neighbor(std::size_t row, Visitor&& visit) const {
-        grid.for_each_neighbor(row, [&](LocalIndex slot, double d2) {
+        grid.neighbors().for_each_neighbor(row, [&](LocalIndex slot, double d2) {
             visit(grid.fields().ids(slot), d2);
         });
     }
@@ -35,11 +36,16 @@ PressureEvaluation evaluate_pressure(const std::vector<Particle>& input,
     Fields fields(input);
     auto grid = checked(previous ? previous->grid.update(exec, fields.get(), 1000)
                                  : sph::CellGrid::build(exec, fields.get(), 1000));
-    auto density = checked(sph::evaluate_density_3d(exec, grid));
+    auto density = density_values(exec, grid.neighbors());
     sph::Values pressure("test.pressure", density.extent(0));
     sph::Acceleration3D acceleration("test.acceleration", density.extent(0));
-    const auto status = sph::evaluate_pressure_3d(exec, grid, parameters, density, pressure,
-                                                 acceleration);
+    const bool pure_fluid = std::none_of(input.begin(), input.end(),
+                                          [](const Particle& particle) { return particle.ghost != 0; });
+    const auto status = pure_fluid
+        ? sph::evaluate_step_pressure_3d(exec, grid.neighbors(), sph::TaitEos(parameters), density,
+                                         pressure, acceleration, {}, {}, true)
+        : sph::evaluate_pressure_3d(exec, grid.neighbors(), sph::TaitEos(parameters), density,
+                                    pressure, acceleration);
     if (!status.ok())
         throw std::runtime_error(status.message());
     return {std::move(grid), std::move(density), std::move(pressure), std::move(acceleration)};
@@ -64,8 +70,8 @@ TEST(SphWcsphOperators, SourceOutsideOwnedSupportChangesGhostPressureForceOnly) 
 }
 TEST(SphWcsphOperators, LinearEquationOfStateResolvesBothSidesOfRestDensity) {
     const std::vector<Particle> state{{{0, 0, 0}, 1, 1, 0}};
-    const double rho = evaluate_pressure(state, {1, 2, 1}).density(0);
-    for (const double rho0 : {rho, std::nextafter(rho, 0.), std::nextafter(rho, 1.)}) {
+    const real rho = evaluate_pressure(state, {1, 2, 1}).density(0);
+    for (const real rho0 : {rho, std::nextafter(rho, real{0}), std::nextafter(rho, real{1})}) {
         const auto result = evaluate_pressure(state, {rho0, 2, 1});
         const double expected = 4 * (rho - rho0);
         EXPECT_NEAR(checked(result.pressure(0)), expected,
@@ -182,16 +188,98 @@ TEST(SphWcsphOperators, RejectsInvalidParameters) {
     Kokkos::Serial exec;
     Fields fields({{{0, 0, 0}, 1, 1, 0}, {{1, 0, 0}, 2, 2, 0}});
     const auto grid = checked(sph::CellGrid::build(exec, fields.get(), 100));
-    const auto density = checked(sph::evaluate_density_3d(exec, grid));
+    const auto density = density_values(exec, grid.neighbors());
     sph::Values pressure("test.pressure", 2);
     sph::Acceleration3D acceleration("test.acceleration", 2);
     for (const auto parameters : {sph::WcsphParameters{0, 1, 3}, sph::WcsphParameters{1, 0, 3},
                                   sph::WcsphParameters{1, 1, 0}}) {
         EXPECT_EQ(parameters.validate().code(), StatusCode::invalid_argument);
-        EXPECT_EQ(sph::evaluate_pressure_3d(exec, grid, parameters, density, pressure, acceleration)
+        EXPECT_EQ(sph::evaluate_pressure_3d(exec, grid.neighbors(), sph::TaitEos(parameters), density, pressure, acceleration)
                       .code(), StatusCode::invalid_argument);
     }
 }
+TEST(SphWcsphOperators, PressureRejectsDensityThatRoundsToZero) {
+    Kokkos::Serial exec;
+    // The isolated particle contributes m/pi, which rounds to zero in the stored precision.
+    Fields fields({{{0, 0, 0}, std::numeric_limits<real>::denorm_min(), 1, 0}});
+    const auto grid = checked(sph::CellGrid::build(exec, fields.get(), 1));
+    const auto& query = grid.neighbors();
+    const auto rho = density_values(exec, query);
+    EXPECT_EQ(rho(0), real{0});
+    sph::Values pressure("test.pressure", 1);
+    sph::Acceleration3D acceleration("test.acceleration", 1);
+    const auto status = sph::evaluate_pressure_3d(exec, query, sph::TaitEos({1, 1, 1}), rho,
+                                                  pressure, acceleration);
+    EXPECT_EQ(status.code(), StatusCode::numerical_failure);
+    rho(0) = std::numeric_limits<real>::infinity();
+    for (const real speed : {real{1}, std::numeric_limits<real>::min()}) {
+        const auto overflow = sph::evaluate_pressure_3d(exec, query, sph::TaitEos({1, speed, 1}),
+                                                        rho, pressure, acceleration);
+        EXPECT_EQ(overflow.code(), StatusCode::numerical_failure);
+    }
+}
+
+TEST(SphWcsphOperators, PressureValidatesOnlyContributingWallData) {
+    const Kokkos::Serial exec;
+    const sph::Values rho("test.rho", 1), pressure("test.pressure", 1);
+    const sph::Acceleration3D acceleration("test.acceleration", 1);
+    const sph::WallAcceleration3D wall_acceleration("test.wall_acceleration", 2);
+    const std::array<real, 3> gravity{0, std::numeric_limits<real>::quiet_NaN(), 0};
+    const sph::TaitEos eos({1, 1, 1});
+    for (const real x : {real{0}, std::numeric_limits<real>::min(), real{1}, real{2}}) {
+        SCOPED_TRACE(x);
+        const Fields fields({{{0, 0, 0}, 1, 1, 0}, {{x, 0, 0}, 1, 2, 1}});
+        const auto grid = checked(sph::CellGrid::build(exec, fields.get(), 8));
+        rho(0) = 1;
+        const auto expected = x == 1 ? StatusCode::numerical_failure : StatusCode::success;
+        EXPECT_EQ(sph::evaluate_pressure_3d(exec, grid.neighbors(), eos, rho, pressure,
+            acceleration, wall_acceleration, gravity).code(), expected);
+        int reads = 0;
+        const auto at_slot = [&](LocalIndex) { ++reads; return std::array<real, 3>{}; };
+        EXPECT_EQ(sph::evaluate_step_pressure_3d(exec, grid.neighbors(), eos, rho, pressure,
+            acceleration, at_slot, gravity, false).code(), expected);
+        EXPECT_EQ(reads, x == 1 ? 1 : 0);
+    }
+
+    // R² rounds up, while sqrt(7² + 8²)/h rounds exactly to the zero-gradient
+    // endpoint. Its immediately smaller x coordinate still needs the wall input.
+    const real h = real{.5} * std::sqrt(real{113});
+    for (const real x : {real{7}, std::nextafter(real{7}, real{0})}) {
+        const Fields diagonal({{{0, 0, 0}, 1, 1, 0}, {{x, 8, 0}, 1, 2, 1}});
+        const auto grid = checked(sph::CellGrid::build(exec, diagonal.get(), 8, {}, h));
+        real d2 = 0;
+        grid.neighbors().for_each_neighbor(0, [&](LocalIndex, real squared) { d2 = squared; });
+        ASSERT_GT(d2, 0.);
+        ASSERT_LT(d2, grid.support_radius() * grid.support_radius());
+        const bool active = x < 7;
+        ASSERT_EQ(std::sqrt(d2) / h < 2, active);
+        EXPECT_EQ(sph::evaluate_pressure_3d(exec, grid.neighbors(), eos, rho, pressure, acceleration,
+                                           wall_acceleration, gravity).ok(), !active);
+        int reads = 0;
+        const auto at_slot = [&](LocalIndex) { ++reads; return std::array<real, 3>{}; };
+        EXPECT_EQ(sph::evaluate_step_pressure_3d(exec, grid.neighbors(), eos, rho, pressure,
+                                                acceleration, at_slot, gravity, false).ok(), !active);
+        EXPECT_EQ(reads, active ? 1 : 0);
+    }
+
+    // Two owned rows request the same wall coefficient. The separate distant
+    // wall has no force pair and must never request acceleration.
+    const Fields mixed({{{0, 0, 0}, 1, 10, 0}, {{1, 0, 0}, 1, 20, 0},
+                        {{.5, 0, 0}, 1, 30, 1}, {{4, 0, 0}, 1, 40, 1}});
+    const auto grid = checked(sph::CellGrid::build(exec, mixed.get(), 8));
+    const sph::Values owned_rho("test.owned_rho", 2), owned_p("test.owned_p", 2);
+    const sph::Acceleration3D owned_a("test.owned_a", 2);
+    Kokkos::deep_copy(exec, owned_rho, real{1});
+    std::vector<std::uint64_t> sampled_ids;
+    const auto at_wall = [&](LocalIndex slot) {
+        sampled_ids.push_back(grid.fields().ids(slot));
+        return std::array<real, 3>{};
+    };
+    ASSERT_TRUE(sph::evaluate_step_pressure_3d(exec, grid.neighbors(), sph::TaitEos({1, 1, 1}),
+                                              owned_rho, owned_p, owned_a, at_wall, {}, false).ok());
+    EXPECT_EQ(sampled_ids, (std::vector<std::uint64_t>{30}));
+}
+
 TEST(SphWcsphOperators, EmptyAndGhostOnlyStatesHaveNoPressureRows) {
     const sph::WcsphParameters parameters{1, 2, 7};
     for (const auto& state :

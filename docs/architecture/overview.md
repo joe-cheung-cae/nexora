@@ -1,6 +1,6 @@
 # Nexora 当前架构入口
 
-修订时间 `2026-11-20T19:20:01+08:00`。**这是唯一有效的架构入口。Kokkos Serial CPU 已实现参考状态生命周期、P1-04 字段访问与本地传输、P1-07 SPH 代表性切片，以及三维 WCSPH 的密度、压力、Velocity Verlet、恒定重力与 Adami 固定壁。完整 Phase 1 仍开放。**
+修订日期 `2026-11-27`。**这是唯一有效的架构入口。Kokkos Serial CPU 已实现参考状态生命周期、P1-04 字段访问与本地传输、P1-07 SPH 代表性切片，以及三维 WCSPH 的密度、压力、中心差分时间积分、恒定重力与 Adami 壁面。完整 Phase 1 仍开放。**
 
 ## 1. 决策与文档效力
 
@@ -28,27 +28,35 @@ Nexora 自有数值计算和存储统一使用 Kokkos，包括默认 CPU、可�
 
 ## 2. 当前实现（源码事实）
 
-首个切片要求本地 exact Kokkos 5.2.2 Serial-only、C++20 与 CMake 3.25.2+。`data → Kokkos::kokkos` 公开传递依赖；typed View 测试和只链接 `nexora::data` 的独立安装消费者执行 Kokkos 路径。CLI 报告 Kokkos 构建元数据。早期检查见 [CPU 切片验证](kokkos-cpu-slice-validation.md)。旧 `ArrayView`、`Vec`、`Tensor`、`FieldView`、`KernelView` 和 exec 层及其导出已移除；core 保留领域值契约，数值使用 Kokkos 原生类型。`nexora::real` 默认 `float`，可由构建选项 `NEXORA_ENABLE_DOUBLE_PRECISION=ON` 切换为 `double`，并由安装配置固定；现有 reference 数值字段、参数、算子和本地传输均随 real 精度选择，字段描述符默认 dtype 与之匹配；时间仍为 double。接口与迁移说明见 [core 数据结构](core-data-structures.md)，此前旧层切换的 Serial Debug/Release 测试和安装消费结果见[切换验证](core-data-structures-validation.md)；当前字段/算子的 float/double 数值证据见[数值迁移验证](real-numerics-validation.md)。
+首个切片要求本地 exact Kokkos 5.2.2 Serial-only、C++20 与 CMake 3.25.2+。`data → Kokkos::kokkos` 公开传递依赖；typed View 测试和只链接 `nexora::data` 的独立安装消费者执行 Kokkos 路径。CLI 报告 Kokkos 构建元数据。早期检查见 [CPU 切片验证](kokkos-cpu-slice-validation.md)。旧 `ArrayView`、`Vec`、`Tensor`、`FieldView`、`KernelView` 和 exec 层及其导出已移除；core 保留领域值契约，数值使用 Kokkos 原生类型。`nexora::real` 默认 `float`，可由构建选项 `NEXORA_ENABLE_DOUBLE_PRECISION=ON` 切换为 `double`，并由安装配置固定；现有 reference 数值字段、参数、算子和本地传输均随 real 精度选择，字段描述符默认 dtype 与之匹配；仿真时钟、字段时间戳、调度步长、运动壁的周期与采样时间使用 `double`。WCSPH 的材料与运动参数、邻域几何、密度、压力、积分和工作缓冲均使用 `real`；积分前检查原始步长转换为 `real` 后仍为有限正值。接口与迁移说明见 [core 数据结构](core-data-structures.md)，此前旧层切换的 Serial Debug/Release 测试和安装消费结果见[切换验证](core-data-structures-validation.md)；当前字段/算子的 float/double 数值证据见[数值迁移验证](real-numerics-validation.md)。
 
-步骤 2 新增内部 `nexora_methods_reference` 和 `nexora_participants_reference`。方法持有稳定 ID、typed `x/q` Views、accepted 时间与版本；每次试算新分配独立数组，成功提交才发布，只读 managed 快照持续保活旧版本。参考参与者复用现有 `ParticipantIF` 和 `Simulation`，已验证主动恢复、数值失败、合法重试及重放。共享 `TimeInterval` 原样移至 `core/Time.hpp`，旧 participant 头仍兼容包含。内部 reference 保持内部构建，详细生命周期见[早期验证记录](reference-lifecycle-validation.md)。当前参与者用 lease 读取 accepted 并写入独立 trial。算子完成后可用本地 `TransportView` 发送或替换指定试算字段，接收失败禁止提交。发送快照持有独立打包缓冲，源读 lease 在打包完成后释放。预提交建立下一版只读授权，提交才发布新 accepted。旧快照持续持有其读 lease。见 [reference 窗口集成验证](reference-window-validation.md)。
+同步单参与者的运行入口为 `Simulation::initialize()`、`run(steps)`（或 `run(dt, count)`）和 `finalize()`。`run` 依次消费已计划的请求时长。每步由 `ParticipantIF::step` 对当前已接受约束作一次严格准入，完成全部数值和发布准备后发布状态，随后由 `Simulation` 推进时钟和计数一次。任一步失败即返回原 `Status`，保留前一成功状态和时钟，随后由调用方关闭。步长使用 `core/Time.hpp` 的 `TimeInterval::duration()`，绝对端点使用 double 加法生成。见 [Kokkos 单步契约](kokkos-design.md#7-单求解器的同步推进与状态发布)。
+
+内部 `nexora_methods_reference` 和 `nexora_participants_reference` 以 typed `x/q` Views 保存数值。每步由已有的 accepted 读权读取，向独立临时数组求值并验证。在作用域内完成权限交接后一次发布新状态。旧快照持续持有其原读权和预算记录。
 
 `nexora::data_schema` 导出纯字段语义、registry 和 `FieldStamp`，`participant_api` 经由它依赖 core。`nexora::data` 提供 managed Kokkos View 的 typed 绑定与同步 Serial lease。私有签发器以整分配仲裁，检查字段形状与版本，允许多个读者或一个写者。可信适配器可导入持有真实 owner 的一维 HostSpace 外部数组；本地 `TransportView` 显式打包只读载荷，源 lease 可在打包完成后释放，也可保留至消费者完成。本地接收在写入前验证版本、字段形状和稳定 ID 集合，再按 ID 解包到持有写 lease 的 trial 或 ghost 区域。设备异步交接和通用实体重排仍是后续任务。见 [外部内存与本地传输](external-transport-validation.md)及 [CPU 本地接收验证](local-receive-validation.md)。
 
 `data` 内部以只读 Kokkos Views 保存稳定实体顺序、双向排列与独立行列顺序的 CSR 邻接。本地接收复用实体 ID 双射检查。见 [实体与拓扑验证](entity-topology-validation.md)。
 
-私有 reference participant 目标包含专用 `StructureState`，以候选 bank 一次发布实体顺序、主字段、被动历史和 CSR。Reference 试算、快照和本地收发用整组 allocation 授权，数值工作由已选的 Serial 实例执行。见 [状态重排与整组授权](structure-execution-validation.md)。
+测试树 `tests/validation/structure` 的专用 `StructureState` 验证夹具以候选 bank 一次发布实体顺序、主字段、被动历史和 CSR。Reference 步进、快照和结构夹具的本地收发使用整组 allocation 授权，数值工作由选定的 Serial 实例执行。见 [状态重排与整组授权](structure-execution-validation.md)。
 
-Reference 的同步窗口同时推进主状态、replay history 和控制序列，按试算 stamp 检查诊断缓存。旧快照与独立 packed 消费者保留各自的预算记录，最后一个持有者完成时回收额度。见 [进程内恢复与资源预算](reference-resource-validation.md)。
+Reference 的数值步同时发布主字段、历史、控制序列、诊断与版本。只读快照和独立传输缓冲各自持票，最后一个持有者释放后回收额度。
 
-P1-07 的 Serial 验证夹具用既有 Simulation 窗口运行固定 CSR 的一维 M₄ 密度与 owned 归约。逐行输出与普通 double 归约共享一次遍历。夹具 participant 负责稳定 ID、字段授权、行列重排和结果发布，跨窗口读者持有完整快照。私有目标 `nexora_sph_fixed_csr_fixture` 仅供一维测试及显式构建的 `nexora_sph_benchmark` 使用。[夹具源码](../../validation/sph/fixed_csr/) · [SPH Serial 验证](../../validation/sph/serial.md)
+P1-07 的 Serial 验证夹具用 Simulation 运行固定 CSR 的一维 M₄ 密度与 owned 归约。逐行输出与归约均使用配置的 `real`，共享一次遍历。夹具 participant 负责稳定 ID、字段授权、行列重排和结果发布，跨步读者持有完整快照。私有目标 `nexora_sph_fixed_csr_fixture` 仅供一维测试及显式构建的 `nexora_sph_benchmark` 使用。[夹具源码](../../validation/sph/fixed_csr/) · [SPH Serial 验证](../../validation/sph/serial.md)
 
-给定三维粒子状态可直接建立或更新格索引，并调用密度和压力算子。静态验证通过 `CellGrid`、`prepare_geometry_3d` 和算子接口核对稳定 ID、邻居及数值。[格索引](../../validation/sph/cell-begin-serial.md) · [压力](../../validation/sph/wcsph-pressure-serial.md)
+给定三维粒子状态可直接建立或更新 `CellGrid`，以只读 `NeighborView3D` 调用密度、压力或连续性算子。格网和版本比较按实际分配前预留受控额度。四组静水初态直接运行密度和固定壁压力算子。静水箱轨迹测试用解析剖面构造初态和核对误差，推进时按粒子的实际密度求压力。[格索引](../../validation/sph/cell-begin-serial.md) · [重构验收](../../validation/sph/sph-3d-refactor-serial.md) · [水箱验收](../../validation/sph/hydrostatic-continuity-repair.md)
 
-私有 `sph::Participant3D` 承担三维 WCSPH 积分窗口。它接收全 owned 的流体初态和速度，可另供固定壁粒子与恒定重力。推进需要按输入流体顺序提供初始密度。每个接受步按稳定 ID 携带密度、位置和速度。无显式初始密度的重载用于初态核求和诊断。每个算例以 `WcsphVerletParameters::smoothing_length` 指定统一且固定的平滑长度，默认 1 m。格宽和核支持半径均为 `2h`，密度求和、压力加速度和声学 CFL 共享该尺度。漂移后按格归属复用或重建 `cellBegin`，在旧状态和新位置的预测速度上分别求连续性方程右端，以梯形公式更新密度，再计算 Tait 表压、Adami 湿壁状态和流体压力加速度。Velocity Verlet 的两次半步均使用压力加速度与重力之和，步长上限来自已提交速度的声学 CFL。流体位置、速度和力学字段一起提交，回滚保留原状态、时钟与 CFL 上限。[多步时间积分](../../validation/sph/wcsph-verlet-serial.md) · [固定壁与历史轨迹对照](../../validation/sph/adami-hydrostatic-serial.md) · [物理质量静水初态验收](../../validation/sph/hydrostatic-initial-resolution.md) · [原核求和轨迹](../../validation/sph/hydrostatic-trajectory-resolution.md) · [连续性密度与壁层验证](../../validation/sph/hydrostatic-continuity-repair.md)
+私有 `sph::WcsphParticipant3D` 通过 `Simulation::run` 默认执行三维中心差分积分。初始化在初始几何上计算密度变化率和压力加速度。步进用已接受的导数推进粒子位置、速度和密度，更新邻域，在新几何上求步末导数并随历史一起提交。压力加速度字段只含压力项，积分时加恒定重力。首步用单步欧拉建立速度、密度历史，等步长采用中心差分；变步长以及每 39 个连续中心差分步后的重新同步采用两步 Adams–Bashforth。统一固定平滑长度 h 由 `WcsphVerletParameters::smoothing_length` 给定，格宽及支持半径为 2h。所有运动壁统一通过 `PrescribedWallTrajectory3D::motion` 提供绝对位姿与物理导数。调用方拥有壁运动；速度驱动算例由调用方以步初线速度和固定轴角速度前向欧拉形成候选位姿，SPH 只采样并变换参考粒子。步末导数与采样壁几何一同提交。未来 MBD 可经同一入口单向供数，双向载荷交换与联合恢复仍属后续任务。[运动壁时序与误差](../../validation/sph/velocity-driven-wall-serial.md)
+
+应用层私有 `app::PrescribedMotion` 提供表达式运动装配，所有模式均经同一 `motion` 回调供数。`pose` 模式直接计算平移和固定轴转角及一、二阶导数；`velocity` 模式由调用方保存初始位姿，以步初速率欧拉推进并提供端点速率与加速度。表达式通过锁定的 Lepton 主机标量解释器解析和符号求导，变量 `t` 为未取模的物理时间。该 C++ 装配尚无 CLI 或场景文件入口，不安装导出。[运动装配与验证](../../validation/sph/velocity-driven-wall-serial.md)
+
+声学 CFL 与各壁组采样限制中最小的值决定下一步上限。有限轨迹的右端点可以提交，随后可用步长为零。格网可从已接受几何重建。[WCSPH 生命周期](sph-3d-refactor-plan.md) · [积分公式与 Serial 验收](../../validation/sph/central-difference-serial.md)
 
 CLI 的 `validate`、`plan` 和 `run` 共用版本化 Reference case 预检。`run` 装配现有 `Simulation` 与内部 Reference participant，并发布可核对的 accepted 数值摘要。 [case 格式与验证](reference-case.md)
 
 任何 `NEXORA_GPU_BACKEND` 值均被拒绝，旧 native CUDA 源文件休眠。OpenMP、CUDA/HIP 尚未实现。完整 SPH 求解器仍待验收，FVM/FEM/LBM/DEM/MBD 求解器、MPI halo 和持久 checkpoint 尚未实现。CI 先供应锁定的 Kokkos，再用本地安装验证 Serial。可选 MPI smoke 有独立配置。已运行的平台、配置和禁网记录见 [Serial CI 验证](serial-ci-validation.md)。
+
+WCSPH 和 Reference 的主机函数使用原生 `try`，块后的 `NEXORA_SOLVER_CATCH` 将异常转换为 `Status` 或 `Result<T>`。WCSPH 用 `solver::raise` 报告领域错误，用 `solver::require` 传播已有的失败状态。私有目标 `nexora_solver_errors` 按构建配置控制错误位置与步进信息的输出。各配置沿用相同的错误码、发布与回滚逻辑。[错误处理用法](host-error-handling-plan.md) · [构建配置](build-and-validation.md#host-solver-error-diagnostics)
 
 当前生产目标的直接依赖如下。
 
@@ -75,6 +83,10 @@ flowchart TD
   SP --> SM["methods_sph"]
   SM --> C
   SM --> K
+  SP --> E["solver_errors (private)"]
+  SM --> E
+  R --> E
+  E --> C
 ```
 
 实际源文件与 target 的完整证据见[源码盘点](migration-roadmap.md#source-inventory)。`tools/check_dependencies.py` 检查当前边界，其通过不证明下述目标图全部实现。

@@ -44,8 +44,10 @@ class FieldIssuer {
     };
 
   public:
+    // Private participant adapter. Its owner has validated the time interval
+    // at ingress or constructed a point interval from its admitted clock.
     template <class View>
-    static Result<FieldIssuer> create(const View& allocation, FieldStamp stamp) {
+    static Result<FieldIssuer> create_at_validated_time(const View& allocation, FieldStamp stamp) {
         if (auto valid = check_accessibility<View>(); !valid.ok())
             return valid;
         return claim(allocation.impl_track(), stamp, !std::is_const_v<typename View::value_type>);

@@ -2,8 +2,10 @@
 #include <Kokkos_Core.hpp>
 #include <gtest/gtest.h>
 #include <methods/sph/Density3D.hpp>
+#include <methods/sph/Verlet3D.hpp>
 #include <methods/sph/neighbors/CellGrid.hpp>
-#include <participants/sph/Geometry3D.hpp>
+#include <participants/ResourceBudget.hpp>
+#include <methods/sph/Continuity3D.hpp>
 
 #include <algorithm>
 #include <array>
@@ -12,6 +14,8 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <optional>
+#include <string_view>
 #include <numeric>
 #include <random>
 #include <stdexcept>
@@ -47,7 +51,7 @@ void compare(const sph::CellGrid& grid, const std::vector<Particle>& input,
         for (int k = 0; k < 3; ++k)
             EXPECT_EQ(packed.position(slot, k), source.position[k]);
     }
-    const auto density = checked(sph::evaluate_density_3d(exec, grid));
+    const auto density = density_values(exec, grid.neighbors());
     ASSERT_EQ(density.extent(0), owned.extent(0));
     std::vector<std::uint64_t> seen_owned;
     for (std::size_t row = 0; row < owned.extent(0); ++row) {
@@ -57,7 +61,7 @@ void compare(const sph::CellGrid& grid, const std::vector<Particle>& input,
         const auto id = packed.ids(slot);
         seen_owned.push_back(id);
         std::vector<std::uint64_t> neighbors;
-        grid.for_each_neighbor(row, [&](LocalIndex other, double r2) {
+        grid.neighbors().for_each_neighbor(row, [&](LocalIndex other, real r2) {
             ASSERT_LT(static_cast<std::size_t>(other), input.size());
             EXPECT_NE(packed.ids(other), id);
             EXPECT_GE(r2, 0);
@@ -74,12 +78,9 @@ void compare(const sph::CellGrid& grid, const std::vector<Particle>& input,
         EXPECT_EQ(neighbors, expected_neighbors);
         const auto expected = oracle.density.at(id);
         ASSERT_TRUE(std::isfinite(density(row)));
-        // Kernel and accumulation are double; only the final conversion uses real.
-        // The real epsilon covers final rounding, while the degree-scaled double
-        // term bounds positive summation and independent kernel evaluation error.
-        const long double relative_bound = std::numeric_limits<real>::epsilon() +
-                                           32 * static_cast<long double>(neighbors.size() + 1) *
-                                               std::numeric_limits<double>::epsilon();
+        // Each positive term and the running sum round in the field precision.
+        const long double relative_bound = 32 * static_cast<long double>(neighbors.size() + 1) *
+                                           std::numeric_limits<real>::epsilon();
         EXPECT_LE(std::abs(static_cast<long double>(density(row)) - expected),
                   relative_bound * expected)
             << "owned ID " << id;
@@ -87,6 +88,348 @@ void compare(const sph::CellGrid& grid, const std::vector<Particle>& input,
     std::sort(seen_owned.begin(), seen_owned.end());
     EXPECT_EQ(std::adjacent_find(seen_owned.begin(), seen_owned.end()), seen_owned.end());
 }
+// Record actual Serial allocation lifetimes. The selected eight-particle fixture has
+// aligned payloads, so Kokkos profiling bytes equal the independently computed sizes.
+class GridAllocations {
+  public:
+    struct Event {
+        bool allocated;
+        std::string label;
+        const void* address;
+        std::size_t bytes, controlled;
+    };
+    explicit GridAllocations(const detail::ResourceBudget& budget)
+        : budget_(budget), previous_(Kokkos::Tools::Experimental::get_callbacks()) {
+        active_ = this;
+        using namespace Kokkos::Tools::Experimental;
+        set_allocate_data_callback(record<true>);
+        set_deallocate_data_callback(record<false>);
+    }
+    ~GridAllocations() {
+        Kokkos::Tools::Experimental::set_callbacks(previous_);
+        active_ = nullptr;
+        EXPECT_FALSE(failed_);
+    }
+    std::size_t count(std::size_t begin, std::string_view label, bool allocated = true) const {
+        return std::count_if(events.begin() + begin, events.end(), [&](const auto& e) {
+            return e.allocated == allocated && e.label == label;
+        });
+    }
+    std::size_t first(std::size_t begin, std::string_view label, bool allocated) const {
+        const auto it = std::find_if(events.begin() + begin, events.end(), [&](const auto& e) {
+            return e.allocated == allocated && e.label == label;
+        });
+        return it - events.begin();
+    }
+    // Pair each deallocation with its original allocation, even across pointer reuse.
+    std::size_t peak_bytes() const {
+        std::map<const void*, Event> live;
+        std::size_t bytes = 0, peak = 0;
+        for (const auto& e : events) {
+            if (e.allocated) {
+                EXPECT_TRUE(live.emplace(e.address, e).second);
+                bytes += e.bytes;
+                peak = std::max(peak, bytes);
+                EXPECT_LE(bytes, e.controlled);
+            } else {
+                EXPECT_LE(bytes, e.controlled) << e.label;
+                const auto found = live.find(e.address);
+                if (found == live.end()) {
+                    ADD_FAILURE() << "unmatched deallocation " << e.label;
+                    continue;
+                }
+                EXPECT_EQ(found->second.bytes, e.bytes);
+                EXPECT_EQ(found->second.label, e.label);
+                bytes -= e.bytes;
+                live.erase(found);
+            }
+        }
+        return peak;
+    }
+    std::vector<Event> events;
+
+  private:
+    template <bool Allocate>
+    static void record(Kokkos::Tools::SpaceHandle, const char* name, const void* address,
+                       std::uint64_t bytes) noexcept {
+        const std::string_view label(name);
+        if (!label.starts_with("sph.grid.") || label == "sph.grid.density")
+            return;
+        try {
+            active_->events.push_back({Allocate, name, address, bytes, active_->budget_.usage().controlled_bytes});
+        } catch (...) {
+            active_->failed_ = true;
+        }
+    }
+    inline static GridAllocations* active_{};
+    const detail::ResourceBudget& budget_;
+    Kokkos::Tools::Experimental::EventSet previous_;
+    bool failed_{};
+};
+
+std::vector<Particle> budget_particles() {
+    std::vector<Particle> result;
+    for (std::uint64_t i = 0; i < 8; ++i)
+        result.push_back({{real(i) * real{.625}, 0, 0}, real(i + 1), 101 + i, 0});
+    return result;
+}
+
+TEST(SphCellGrid, AdmissionExceptionCannotPublishAnIncompleteGrid) {
+    using Grid = sph::CellGrid;
+    struct AdmissionFailure : std::runtime_error, Status {
+        AdmissionFailure() : std::runtime_error("could not admit mass storage") {}
+    };
+    const Fields input({{{0, 0, 0}, 1, 3, 0}});
+    detail::ResourceBudget budget;
+    for (const bool allocation_failure : {false, true}) {
+        const auto admit = [&](Grid::StorageGroup group, std::size_t bytes) -> Result<Grid::Ticket> {
+            if (group != Grid::StorageGroup::mass)
+                return budget.reserve(bytes);
+            if (allocation_failure)
+                throw CallbackAllocationFailure("could not allocate mass storage");
+            throw AdmissionFailure{};
+        };
+        const auto result = Grid::build(Kokkos::Serial{}, input.get(), 1, admit);
+        EXPECT_FALSE(result.ok());
+        EXPECT_EQ(result.status().code(), allocation_failure ? StatusCode::resource_exhausted
+                                                             : StatusCode::execution_failure);
+        EXPECT_EQ(result.status().message(), allocation_failure ? "cannot allocate 3D SPH cell grid"
+                                                                : "cannot build 3D SPH cell grid");
+        EXPECT_EQ(budget.usage().controlled_bytes, 0u);
+    }
+}
+
+TEST(SphCellGrid, AdmissionPrecedesRemapAndFollowsSharedQueryLifetime) {
+    using Grid = sph::CellGrid;
+    using Group = Grid::StorageGroup;
+    using Request = std::pair<Group, std::size_t>;
+    constexpr std::size_t limit = 4096, n = 8;
+    constexpr std::size_t values = n * 4 * sizeof(real), mappings = n * 2 * sizeof(LocalIndex);
+    constexpr std::size_t cells = n * (sizeof(std::uint64_t) + sizeof(std::uint8_t) + sizeof(LocalIndex)) +
+                                  4 * sizeof(LocalIndex);
+    // Size of the actual (cell, id, input slot) key, including ABI padding.
+    struct Key { std::size_t cell; std::uint64_t id; LocalIndex input; };
+    Kokkos::Serial exec;
+    detail::ResourceBudget budget({0, limit});
+    GridAllocations trace(budget);
+    std::vector<Request> requests;
+    const auto admit = [&](Group group, std::size_t bytes) {
+        requests.emplace_back(group, bytes);
+        return budget.reserve(bytes);
+    };
+    auto input = budget_particles();
+    auto reordered = input;
+    std::reverse(reordered.begin(), reordered.end());
+    const Fields original(input), permuted(reordered);
+    std::optional<sph::NeighborView3D> held_query;
+    {
+        const auto old = checked(Grid::build(exec, original.get(), 3, admit));
+        const std::vector<Request> rebuild{{Group::position, 3 * n * sizeof(real)}, {Group::mass, n * sizeof(real)},
+                                           {Group::identity, 9 * n}, {Group::cells, cells - 9 * n},
+                                           {Group::permutations, mappings}, {Group::sort_keys, n * sizeof(Key)}};
+        EXPECT_EQ(requests, rebuild);
+        const auto retained = values + cells + mappings;
+        ASSERT_EQ(budget.usage().controlled_bytes, retained);
+        EXPECT_EQ(trace.peak_bytes(), retained + n * sizeof(Key));
+        held_query = old.neighbors();
+
+        auto occupied = checked(budget.reserve(limit - retained - (mappings - 1)));
+        const auto mark = trace.events.size();
+        requests.clear();
+        EXPECT_EQ(old.update(exec, permuted.get(), 3, admit).status().code(), StatusCode::resource_exhausted);
+        EXPECT_EQ(requests, (std::vector<Request>{{Group::permutations, mappings}}));
+        EXPECT_EQ(trace.events.size(), mark);
+        EXPECT_EQ(limit - budget.usage().controlled_bytes, mappings - 1);
+        ASSERT_NO_FATAL_FAILURE(compare(old, input, exec));
+
+        occupied.reset();
+        requests.clear();
+        const auto remap = checked(old.update(exec, permuted.get(), 3, admit));
+        EXPECT_EQ(requests, (std::vector<Request>{{Group::permutations, mappings}, {Group::position, 3 * n * sizeof(real)}, {Group::mass, n * sizeof(real)}}));
+        EXPECT_EQ(trace.count(mark, "sph.grid.to_input"), 1u);
+        EXPECT_EQ(trace.count(mark, "sph.grid.from_input"), 1u);
+        EXPECT_EQ(old.cell_begin().data(), remap.cell_begin().data());
+        EXPECT_EQ(budget.usage().controlled_bytes, retained + mappings + values);
+        requests.clear();
+        const auto reuse = checked(remap.update(exec, permuted.get(), 3, admit));
+        EXPECT_EQ(requests, (std::vector<Request>{{Group::position, 3 * n * sizeof(real)}, {Group::mass, n * sizeof(real)}}));
+        EXPECT_EQ(remap.sorted_to_input().data(), reuse.sorted_to_input().data());
+        EXPECT_EQ(remap.input_to_sorted().data(), reuse.input_to_sorted().data());
+        EXPECT_EQ(budget.usage().controlled_bytes, retained + mappings + 2 * values);
+        ASSERT_NO_FATAL_FAILURE(compare(reuse, reordered, exec));
+    }
+    // Stencils retain values and cells. Neither input permutation is needed after grid destruction.
+    EXPECT_EQ(budget.usage().controlled_bytes, cells + values);
+    const auto rho = density_values(exec, *held_query);
+    const auto oracle = explicit_csr(input);
+    for (std::size_t r = 0; r < n; ++r) {
+        const auto id = held_query->fields().ids(held_query->owned_slots()(r));
+        EXPECT_NEAR(rho(r), oracle.density.at(id), 4 * std::numeric_limits<real>::epsilon() * rho(r));
+    }
+    held_query.reset();
+    EXPECT_EQ(budget.usage().controlled_bytes, 0u);
+    EXPECT_EQ(trace.peak_bytes(), std::max(cells + values + mappings + n * sizeof(Key),
+                                          cells + 3 * values + 2 * mappings));
+}
+
+TEST(SphCellGrid, AssignmentKeepsReplacedArraysChargedUntilDeallocation) {
+    Kokkos::Serial exec;
+    detail::ResourceBudget budget;
+    GridAllocations trace(budget);
+    const auto admit = [&](sph::CellGrid::StorageGroup, std::size_t bytes) {
+        return budget.reserve(bytes);
+    };
+    const Fields input(budget_particles());
+    {
+        auto current = checked(sph::CellGrid::build(exec, input.get(), 3, admit));
+        auto query = current.neighbors();
+        auto replacement = checked(sph::CellGrid::build(exec, input.get(), 3, admit));
+        current = std::move(replacement); // original permutations lose their last holder
+        query = current.neighbors();      // original packed values and cells lose theirs
+    }
+    // Each callback, including deallocation, sees at least its current live payload charged.
+    EXPECT_GT(trace.peak_bytes(), 0u);
+    EXPECT_EQ(budget.usage().controlled_bytes, 0u);
+}
+
+Result<std::shared_ptr<const sph::CellGrid>>
+budgeted_grid(const Kokkos::Serial& exec, const sph::ParticleFields3D& input, std::size_t max_cells,
+              const detail::ResourceBudget& budget, real h, const sph::CellGrid* old = nullptr) {
+    const auto admit = [&](sph::CellGrid::StorageGroup, std::size_t bytes) { return budget.reserve(bytes); };
+    auto grid = old ? old->update(exec, input, max_cells, admit)
+                    : sph::CellGrid::build(exec, input, max_cells, admit, h);
+    if (!grid.ok())
+        return grid.status();
+    return std::make_shared<const sph::CellGrid>(std::move(grid).value());
+}
+
+TEST(SphCellGrid, RebuildFallbackRespectsScratchLifetimes) {
+    constexpr std::size_t limit = 8192, n = 8;
+    struct Key { std::size_t cell; std::uint64_t id; LocalIndex input; };
+    Kokkos::Serial exec;
+    detail::ResourceBudget budget({0, limit});
+    GridAllocations trace(budget);
+    auto original = budget_particles();
+    auto crossing = original;
+    std::swap(crossing.front().position, crossing.back().position);
+    std::reverse(crossing.begin(), crossing.end());
+    const Fields before(original), after(crossing);
+    auto initial = checked(budgeted_grid(exec, before.get(), 3, budget, 1));
+    const auto retained = budget.usage().controlled_bytes;
+    const auto update = [&] { return budgeted_grid(exec, after.get(), 3, budget, 1, initial.get()); };
+    // Rebuild outputs fit, but adding its keys would exceed the available bytes by one.
+    auto occupied = checked(budget.reserve(limit - 2 * retained - n * sizeof(Key) + 1));
+    auto mark = trace.events.size();
+    ASSERT_EQ(update().status().code(), StatusCode::resource_exhausted);
+    EXPECT_EQ(trace.count(mark, "sph.grid.to_input"), 1u); // remap probe only
+    EXPECT_EQ(trace.count(mark, "sph.grid.from_input"), 1u);
+    EXPECT_EQ(trace.count(mark, "sph.grid.keys"), 0u);
+    EXPECT_EQ(trace.count(mark, "sph.grid.position"), 0u);
+    occupied.reset();
+    EXPECT_EQ(budget.usage().controlled_bytes, retained);
+
+    ASSERT_NO_FATAL_FAILURE(compare(*initial, original, exec));
+    mark = trace.events.size();
+    auto candidate = checked(update());
+    ASSERT_EQ(trace.count(mark, "sph.grid.keys"), 1u);
+    EXPECT_EQ(trace.count(mark, "sph.grid.to_input"), 2u);
+    EXPECT_EQ(trace.count(mark, "sph.grid.from_input"), 2u);
+    const auto keys = trace.first(mark, "sph.grid.keys", true);
+    EXPECT_LT(trace.first(mark, "sph.grid.to_input", false), keys);
+    EXPECT_LT(trace.first(mark, "sph.grid.from_input", false), keys);
+    EXPECT_EQ(budget.usage().controlled_bytes, 2 * retained);
+    ASSERT_NO_FATAL_FAILURE(compare(*candidate, crossing, exec));
+    const auto rebuilt = checked(sph::CellGrid::build(exec, after.get(), 3));
+    ASSERT_NO_FATAL_FAILURE(compare(rebuilt, crossing, exec));
+    for (std::size_t s = 0; s < n; ++s)
+        EXPECT_EQ(candidate->sorted_to_input()(s), rebuilt.sorted_to_input()(s));
+    candidate.reset();
+    initial.reset();
+    EXPECT_EQ(budget.usage().controlled_bytes, 0u);
+}
+
+TEST(SphCellGrid, NeighborViewPreservesCallbackOrder) {
+    using Neighbors = std::vector<std::pair<std::uint64_t, real>>;
+    const Neighbors expected{{90, 1.0 / 16}, {10, 9.0 / 64}};
+    enum class Center { fluid, wall, ghost };
+    for (auto center : {Center::fluid, Center::wall, Center::ghost}) {
+        std::vector<Particle> input{{{.75, 0, 0}, 3, 90, 0}, {{1.375, 0, 0}, 1, 10, 0},
+                                    {{1, 0, 0}, 2, 50, std::uint8_t(center != Center::fluid)}};
+        if (center == Center::ghost)
+            std::rotate(input.begin(), input.end() - 1, input.end());
+        for (int permutation = 0; permutation < 2; ++permutation) {
+            const auto grid = checked(sph::CellGrid::build(Kokkos::Serial{}, Fields(input).get(), 2, {}, .5));
+            const auto& query = grid.neighbors();
+            const auto index = std::find_if(input.begin(), input.end(), [](auto p) { return p.id == 50; }) - input.begin();
+            const auto slot = grid.input_to_sorted()(index);
+            Neighbors actual;
+            const auto append = [&](LocalIndex j, real d2) { actual.emplace_back(query.fields().ids(j), d2); };
+            query.for_each_neighbor_of_slot(slot, append);
+            EXPECT_EQ(actual, expected);
+            if (center == Center::fluid) {
+                const auto rows = query.owned_slots();
+                const auto row = std::find(rows.data(), rows.data() + rows.extent(0), slot) - rows.data();
+                ASSERT_LT(std::size_t(row), rows.extent(0));
+                actual.clear();
+                query.for_each_neighbor(row, append);
+                EXPECT_EQ(actual, expected);
+            }
+            // Wall input stays behind the fluid prefix.
+            std::reverse(input.begin(), center == Center::wall ? input.end() - 1 : input.end());
+        }
+    }
+}
+
+TEST(SphCellGrid, IsolatedMassAndSmoothingLengthSetSelfDensity) {
+    Kokkos::Serial exec;
+    const auto grid = checked(sph::CellGrid::build(exec, Fields({{{.25, 1, 0}, 5, 6, 0}}).get(), 1, {}, .5));
+    const auto& query = grid.neighbors();
+    std::size_t callbacks = 0;
+    query.for_each_neighbor(0, [&](LocalIndex, real) { ++callbacks; });
+    EXPECT_EQ(callbacks, 0u);
+    const auto rho = density_values(exec, query);
+    EXPECT_NEAR(rho(0), 40 / std::numbers::pi, 40 * std::numeric_limits<real>::epsilon());
+}
+
+TEST(SphCellGrid, PairMirrorsAndRelativeVelocityReversalMatchAnalyticRatesAndForces) {
+    // For h=1 at unit separation W=1/(4*pi) and |dW/dr|=3/(4*pi).
+    // Velocities are centered on the same mass-weighted mean of 1.
+    Kokkos::Serial exec;
+    const double pi = std::numbers::pi;
+    const double gradient = 3 / (4 * pi);
+    for (const auto [mirror, relative] : {std::pair{1, 1}, {-1, 1}, {1, -1}}) {
+        const std::vector<Particle> pair{{{real(mirror), 0, 0}, 2, 22, 0}, {{0, 0, 0}, 1, 11, 0}};
+        const auto grid = checked(sph::CellGrid::build(exec, Fields(pair).get(), 10));
+        const auto& query = grid.neighbors();
+        sph::Velocity3D velocity("test.velocity", 2);
+        for (LocalIndex s = 0; s < 2; ++s)
+            velocity(s, 0) = mirror * (1 + relative * (query.fields().ids(s) == 11 ? 2 : -1));
+        const auto rho = density_values(exec, query);
+        sph::DensityRate3D rate("test.rate", 2);
+        ASSERT_TRUE(sph::evaluate_density_rate_3d(exec, query, velocity, {}, rate).ok());
+        sph::Values pressure("test.pressure", 2);
+        sph::Acceleration3D acceleration("test.acceleration", 2);
+        const sph::WcsphParameters parameters{.25, 2, 1};
+        ASSERT_TRUE(sph::evaluate_step_pressure_3d(exec, query, sph::TaitEos(parameters), rho, pressure, acceleration, {}, {}, true).ok());
+        const double rho_a = real(1.5 / pi), rho_b = real(2.25 / pi);
+        const double p_a = real(4 * (rho_a - .25)), p_b = real(4 * (rho_b - .25));
+        const double coefficient = p_a / (rho_a * rho_a) + p_b / (rho_b * rho_b);
+        for (std::size_t row = 0; row < 2; ++row) {
+            const bool a = query.fields().ids(query.owned_slots()(row)) == 11;
+            const double neighbor_mass = a ? 2 : 1;
+            const double expected_rate = relative * 3 * neighbor_mass * gradient;
+            EXPECT_NEAR(rate(row), expected_rate, 4 * std::numeric_limits<real>::epsilon() * std::abs(expected_rate));
+            const double expected_density = a ? rho_a : rho_b;
+            EXPECT_NEAR(rho(row), expected_density, 2 * std::numeric_limits<real>::epsilon() * expected_density);
+            EXPECT_GT(pressure(row), 0);
+            const double force = (a ? -mirror : mirror) * neighbor_mass * gradient * coefficient;
+            EXPECT_NEAR(acceleration(row, 0), force, 8 * std::numeric_limits<real>::epsilon() * std::abs(force));
+            EXPECT_EQ(acceleration(row, 1), 0);
+            EXPECT_EQ(acceleration(row, 2), 0);
+        }
+    }
+}
+
 TEST(SphCellGrid, ThreeDimensionalShuffledStableIdsAndGhosts) {
     std::vector<Particle> particles;
     std::mt19937 random(32091);
@@ -205,7 +548,7 @@ TEST(SphCellGrid, CaseSupportControlsCellsPhysicalDistanceAndUpdates) {
     EXPECT_EQ(grid.support_radius(), 1.5);
     EXPECT_EQ(grid.cell_begin().extent(0), 3U);
     std::vector<std::uint64_t> ids;
-    grid.for_each_neighbor(0, [&](LocalIndex slot, double distance_squared) {
+    grid.neighbors().for_each_neighbor(0, [&](LocalIndex slot, real distance_squared) {
         ids.push_back(grid.fields().ids(slot));
         EXPECT_EQ(distance_squared, 2.25);
     });
@@ -224,17 +567,42 @@ TEST(SphCellGrid, CaseSupportControlsCellsPhysicalDistanceAndUpdates) {
 TEST(SphCellGrid, NonbinaryCellWidthUsesExactFloorOnRoundedQuotient) {
     Kokkos::Serial exec;
     Fields fields({{{0, 0, 0}, 1, 1, 0}, {{1, 0, 0}, 1, 2, 1}});
-    // The double width 0.2 exceeds 1/5, although 1/width rounds to five.
+    // The stored width 0.2 exceeds 1/5, although 1/width rounds to five.
     const auto grid = checked(sph::CellGrid::build(exec, fields.get(), 5, {}, .1));
     EXPECT_EQ(grid.cell_begin().extent(0), 6U);
     fields.position(1, 0) = -1;
-    EXPECT_FALSE(sph::CellGrid::build(exec, fields.get(), 5, {}, .1).ok());
+    EXPECT_EQ(sph::CellGrid::build(exec, fields.get(), 5, {}, .1).status().code(), StatusCode::resource_exhausted);
+    const auto negative = checked(sph::CellGrid::build(exec, fields.get(), 6, {}, .1));
+    EXPECT_EQ(negative.cell_begin().extent(0), 7U);
+    EXPECT_EQ(negative.fields().ids(0), 2U);
+    EXPECT_EQ(negative.fields().ids(1), 1U);
+}
+
+TEST(SphCellGrid, RejectsBinsOutsideTheConsecutiveIntegerRangeOfReal) {
+    Kokkos::Serial exec;
+    const real limit = std::ldexp(real{1.5}, std::numeric_limits<real>::digits);
+    Fields fields({{{0, 0, 0}, 1, 10, 0}, {{0, .5, 0}, 1, 20, 1}});
+    for (const real x : {-limit, std::nextafter(-limit, real{0}), std::nextafter(limit, real{0})}) {
+        fields.position(0, 0) = fields.position(1, 0) = x;
+        const auto grid = checked(sph::CellGrid::build(exec, fields.get(), 1, {}, .75));
+        std::vector<std::uint64_t> ids;
+        grid.neighbors().for_each_neighbor(0, [&](LocalIndex slot, real d2) {
+            ids.push_back(grid.fields().ids(slot));
+            EXPECT_EQ(d2, .25);
+        });
+        EXPECT_EQ(ids, (std::vector<std::uint64_t>{20}));
+    }
+    for (const real x : {std::nextafter(-limit, -std::numeric_limits<real>::infinity()), limit}) {
+        fields.position(0, 0) = x;
+        EXPECT_EQ(sph::CellGrid::build(exec, fields.get(), 1, {}, .75).status().code(),
+                  StatusCode::unsupported);
+    }
 }
 
 TEST(SphCellGrid, ValidatesCaseSupport) {
     Kokkos::Serial exec;
     Fields fields({{{0, 0, 0}, 1, 1, 0}});
-    for (const double h : {0., std::numeric_limits<double>::infinity()})
+    for (const real h : {real{0}, std::numeric_limits<real>::infinity()})
         EXPECT_EQ(sph::CellGrid::build(exec, fields.get(), 1, {}, h).status().code(),
                   StatusCode::invalid_argument)
             << h;
@@ -243,9 +611,13 @@ TEST(SphCellGrid, ValidatesCaseSupport) {
 TEST(SphCellGrid, RejectsInvalidPhysicalFields) {
     Kokkos::Serial exec;
     Fields fields({{{0, 0, 0}, 1, 1, 0}});
+    const auto accepted = checked(sph::CellGrid::build(exec, fields.get(), 100));
     for (const real mass : {real{0}, std::numeric_limits<real>::infinity()}) {
         fields.mass(0) = mass;
         EXPECT_EQ(sph::CellGrid::build(exec, fields.get(), 100).status().code(),
+                  StatusCode::invalid_argument)
+            << mass;
+        EXPECT_EQ(accepted.update(exec, fields.get(), 100).status().code(),
                   StatusCode::invalid_argument)
             << mass;
     }
@@ -253,36 +625,225 @@ TEST(SphCellGrid, RejectsInvalidPhysicalFields) {
     fields.ghost(0) = 2;
     EXPECT_EQ(sph::CellGrid::build(exec, fields.get(), 100).status().code(),
               StatusCode::invalid_argument);
+    EXPECT_EQ(accepted.update(exec, fields.get(), 100).status().code(),
+              StatusCode::invalid_argument);
     fields.ghost(0) = 0;
     fields.position(0, 0) = std::numeric_limits<real>::quiet_NaN();
     EXPECT_EQ(sph::CellGrid::build(exec, fields.get(), 100).status().code(),
               StatusCode::invalid_argument);
+    EXPECT_EQ(accepted.update(exec, fields.get(), 100).status().code(),
+              StatusCode::invalid_argument);
 }
-TEST(SphCellGrid, ExactComponentSupportBothDirectionsAndInputOrders) {
-    const real inside_two = std::nextafter(real{2}, real{0});
-    const real outside_two = std::nextafter(real{2}, real{4});
-    std::vector<Particle> particles{
-        {{inside_two, 10, 0}, 1, 83, 0},
-        {{4, 10, 0}, 1, 84, 0},
-        {{0, 20, 0}, 1, 85, 0},
-        {{2, 20, 0}, 1, 86, 0},
-        {{0, 30, 0}, 1, 87, 0},
-        {{outside_two, 30, 0}, 1, 88, 0},
-        {{-2, 40, 0}, 1, 89, 0},
-        {{.25, 40, 0}, 1, 90, 0}};
-    EXPECT_FALSE(exact_component_support(inside_two, real{4}));
-    EXPECT_FALSE(exact_component_support(real{4}, inside_two));
-    EXPECT_TRUE(exact_component_support(real{0}, real{2}));
+
+TEST(SphCellGrid, PositionUpdateRetainsValidatedFieldsAndRejectsInvalidCoordinates) {
     Kokkos::Serial exec;
-    Fields fields(particles);
-    const auto first = checked(sph::CellGrid::build(exec, fields.get(), 1000));
-    ASSERT_NO_FATAL_FAILURE(compare(first, particles, exec));
-    std::reverse(particles.begin(), particles.end());
-    Fields reversed(particles);
-    const auto second = checked(sph::CellGrid::build(exec, reversed.get(), 1000));
-    ASSERT_NO_FATAL_FAILURE(compare(second, particles, exec));
-    for (std::size_t slot = 0; slot < particles.size(); ++slot)
-        EXPECT_EQ(first.fields().ids(slot), second.fields().ids(slot));
+    const Fields fields({{{0, 0, 0}, 2, 10, 0}, {{1, 0, 0}, 3, 20, 1}});
+    const auto grid = checked(sph::CellGrid::build(exec, fields.get(), 4));
+    const Fields shifted({{{0, 0, 0}, 2, 10, 0}, {{2.5, 0, 0}, 3, 20, 1}});
+    const auto updated = checked(grid.update_positions(exec, shifted.position, 4));
+    EXPECT_EQ(updated.cell_begin().extent(0), 3u);
+    compare(updated, {{{0, 0, 0}, 2, 10, 0}, {{2.5, 0, 0}, 3, 20, 1}}, exec);
+    const auto previous = grid.neighbors();
+    std::vector<std::uint64_t> ids;
+    previous.for_each_neighbor(0, [&](LocalIndex slot, real) {
+        ids.push_back(previous.fields().ids(slot));
+    });
+    EXPECT_EQ(ids, (std::vector<std::uint64_t>{20}));
+
+    const auto limit = real{0x1p64};
+    shifted.position(0, 0) = limit;
+    EXPECT_EQ(grid.update_positions(exec, shifted.position, 4).status().code(), StatusCode::unsupported);
+    shifted.position(1, 0) = std::numeric_limits<real>::quiet_NaN();
+    EXPECT_EQ(grid.update_positions(exec, shifted.position, 4).status().code(), StatusCode::invalid_argument);
+}
+
+TEST(SphCellGrid, PositionUpdatesReuseSortedColumnsAndResetNonidentityPermutations) {
+    Kokkos::Serial exec;
+    const std::vector<Particle> initial{{{2.25, .125, 0}, 3, 30, 1},
+                                        {{.75, .25, 0}, 2, 20, 0},
+                                        {{.25, .125, 0}, 1, 10, 0}};
+    const Fields original_source(initial);
+    const auto original = checked(sph::CellGrid::build(exec, original_source.get(), 4));
+    ASSERT_EQ(original.sorted_to_input()(0), 2u);
+    std::vector<Particle> sorted{{{.5, .125, 0}, 1, 10, 0},
+                                  {{1, .25, 0}, 2, 20, 0},
+                                  {{2.5, .125, 0}, 3, 30, 1}};
+    std::vector<sph::CellGrid::StorageGroup> admissions;
+    const auto admit = [&](sph::CellGrid::StorageGroup group, std::size_t)
+        -> Result<sph::CellGrid::Ticket> {
+        admissions.push_back(group);
+        return sph::CellGrid::Ticket{};
+    };
+    const Fields first_source(sorted);
+    const auto first = checked(original.update_positions(exec, first_source.position, 4, admit));
+    // Const input Views may have writable caller aliases. The accepted grid's
+    // copied values, including the newly shared mass column, must not alias them.
+    original_source.mass(0) = 99;
+    original_source.ids(0) = 999;
+    original_source.ghost(0) = 0;
+    first_source.position(0, 0) = 100;
+    for (std::size_t i = 0; i < sorted.size(); ++i) {
+        EXPECT_EQ(first.sorted_to_input()(i), i);
+        EXPECT_EQ(first.input_to_sorted()(i), i);
+    }
+    EXPECT_EQ(first.cell_begin().data(), original.cell_begin().data());
+    EXPECT_EQ(first.fields().mass.data(), original.fields().mass.data());
+    EXPECT_EQ(first.fields().ids.data(), original.fields().ids.data());
+    EXPECT_EQ(first.sorted_to_input().data(), first.input_to_sorted().data());
+    EXPECT_EQ(admissions, (std::vector{sph::CellGrid::StorageGroup::permutations,
+                                      sph::CellGrid::StorageGroup::position}));
+    ASSERT_NO_FATAL_FAILURE(compare(first, sorted, exec));
+
+    for (auto& particle : sorted)
+        particle.position[0] += real{.125};
+    admissions.clear();
+    const auto second = checked(first.update_positions(exec, Fields(sorted).position, 4, admit));
+    EXPECT_EQ(second.cell_begin().data(), first.cell_begin().data());
+    EXPECT_EQ(second.fields().mass.data(), first.fields().mass.data());
+    EXPECT_EQ(second.sorted_to_input().data(), first.sorted_to_input().data());
+    EXPECT_EQ(second.input_to_sorted().data(), first.input_to_sorted().data());
+    EXPECT_EQ(admissions, (std::vector{sph::CellGrid::StorageGroup::position}));
+    ASSERT_NO_FATAL_FAILURE(compare(second, sorted, exec));
+
+    // Exchange cells without changing the bounding box. Mass and ownership must
+    // follow IDs when the positional membership test requires a fresh ordering.
+    sorted[0].position[0] = real{2.875};
+    sorted[2].position[0] = real{.875};
+    const auto crossed = checked(second.update_positions(exec, Fields(sorted).position, 4));
+    EXPECT_EQ(crossed.sorted_to_input()(0), 1u);
+    EXPECT_EQ(crossed.input_to_sorted()(0), 2u);
+    EXPECT_NE(crossed.cell_begin().data(), second.cell_begin().data());
+    EXPECT_EQ(crossed.fields().ids(0), 20u);
+    EXPECT_EQ(crossed.fields().ids(1), 30u);
+    EXPECT_EQ(crossed.fields().ids(2), 10u);
+    ASSERT_NO_FATAL_FAILURE(compare(crossed, sorted, exec));
+    ASSERT_NO_FATAL_FAILURE(compare(original, initial, exec));
+}
+
+TEST(SphCellGrid, PositionUpdatesResolveExternalRemapsWithoutExtraPermutationStorage) {
+    Kokkos::Serial exec;
+    const std::vector<Particle> sorted{{{.25, 0, 0}, 1, 10, 0},
+                                       {{.75, 0, 0}, 2, 20, 0},
+                                       {{2.25, 0, 0}, 3, 30, 1}};
+    auto reversed = sorted;
+    std::reverse(reversed.begin(), reversed.end());
+    const Fields positions(sorted);
+    const auto built = checked(sph::CellGrid::build(exec, positions.get(), 4));
+    const auto remapped = checked(built.update(exec, Fields(reversed).get(), 4));
+    const auto restored = checked(remapped.update(exec, positions.get(), 4));
+    std::vector<sph::CellGrid::StorageGroup> admissions;
+    const auto admit = [&](sph::CellGrid::StorageGroup group, std::size_t)
+        -> Result<sph::CellGrid::Ticket> {
+        admissions.push_back(group);
+        return sph::CellGrid::Ticket{};
+    };
+    const auto check_identity_reuse = [&](const sph::CellGrid& old) {
+        admissions.clear();
+        const auto next = checked(old.update_positions(exec, positions.position, 4, admit));
+        EXPECT_EQ(admissions, (std::vector{sph::CellGrid::StorageGroup::position}));
+        EXPECT_EQ(next.sorted_to_input().data(), old.sorted_to_input().data());
+        EXPECT_EQ(next.input_to_sorted().data(), old.input_to_sorted().data());
+        EXPECT_EQ(next.fields().mass.data(), old.fields().mass.data());
+        for (std::size_t i = 0; i < sorted.size(); ++i) {
+            EXPECT_EQ(next.sorted_to_input()(i), i);
+            EXPECT_EQ(next.input_to_sorted()(i), i);
+        }
+        ASSERT_NO_FATAL_FAILURE(compare(next, sorted, exec));
+    };
+    ASSERT_NO_FATAL_FAILURE(check_identity_reuse(built));
+    ASSERT_NO_FATAL_FAILURE(check_identity_reuse(restored));
+    admissions.clear();
+    const auto next = checked(remapped.update_positions(exec, positions.position, 4, admit));
+    EXPECT_EQ(admissions, (std::vector{sph::CellGrid::StorageGroup::permutations,
+                                      sph::CellGrid::StorageGroup::position}));
+    ASSERT_NO_FATAL_FAILURE(compare(next, sorted, exec));
+    ASSERT_NO_FATAL_FAILURE(compare(remapped, reversed, exec));
+}
+
+TEST(SphCellGrid, PositionUpdateBudgetRejectsIdentityAndPositionBeforePublishing) {
+    constexpr std::size_t limit = 4096, n = 3;
+    constexpr std::size_t identity_bytes = n * sizeof(LocalIndex);
+    constexpr std::size_t position_bytes = 3 * n * sizeof(real);
+    Kokkos::Serial exec;
+    detail::ResourceBudget budget({0, limit});
+    GridAllocations trace(budget);
+    const auto admit = [&](sph::CellGrid::StorageGroup, std::size_t bytes) {
+        return budget.reserve(bytes);
+    };
+    const std::vector<Particle> initial{{{2.25, 0, 0}, 3, 30, 1},
+                                        {{.75, 0, 0}, 2, 20, 0},
+                                        {{.25, 0, 0}, 1, 10, 0}};
+    const auto original = checked(sph::CellGrid::build(exec, Fields(initial).get(), 4, admit));
+    const auto retained = budget.usage().controlled_bytes;
+    const std::vector<Particle> sorted{{{.5, 0, 0}, 1, 10, 0},
+                                       {{1, 0, 0}, 2, 20, 0},
+                                       {{2.5, 0, 0}, 3, 30, 1}};
+    const Fields positions(sorted);
+    auto occupied = checked(budget.reserve(limit - retained - identity_bytes + 1));
+    auto mark = trace.events.size();
+    EXPECT_EQ(original.update_positions(exec, positions.position, 4, admit).status().code(),
+              StatusCode::resource_exhausted);
+    EXPECT_EQ(trace.events.size(), mark);
+    occupied.reset();
+    EXPECT_EQ(budget.usage().controlled_bytes, retained);
+
+    occupied = checked(budget.reserve(limit - retained - identity_bytes - position_bytes + 1));
+    mark = trace.events.size();
+    EXPECT_EQ(original.update_positions(exec, positions.position, 4, admit).status().code(),
+              StatusCode::resource_exhausted);
+    EXPECT_EQ(trace.count(mark, "sph.grid.identity", true), 1u);
+    EXPECT_EQ(trace.count(mark, "sph.grid.identity", false), 1u);
+    EXPECT_EQ(trace.count(mark, "sph.grid.position"), 0u);
+    EXPECT_EQ(trace.count(mark, "sph.grid.mass"), 0u);
+    occupied.reset();
+    EXPECT_EQ(budget.usage().controlled_bytes, retained);
+    ASSERT_NO_FATAL_FAILURE(compare(original, initial, exec));
+
+    {
+        const auto first = checked(original.update_positions(exec, positions.position, 4, admit));
+        const auto first_retained = retained + identity_bytes + position_bytes;
+        EXPECT_EQ(budget.usage().controlled_bytes, first_retained);
+        occupied = checked(budget.reserve(limit - first_retained - position_bytes + 1));
+        mark = trace.events.size();
+        EXPECT_EQ(first.update_positions(exec, positions.position, 4, admit).status().code(),
+                  StatusCode::resource_exhausted);
+        EXPECT_EQ(trace.events.size(), mark);
+        occupied.reset();
+        EXPECT_EQ(budget.usage().controlled_bytes, first_retained);
+        const auto second = checked(first.update_positions(exec, positions.position, 4, admit));
+        EXPECT_EQ(budget.usage().controlled_bytes, first_retained + position_bytes);
+        EXPECT_EQ(second.fields().mass.data(), original.fields().mass.data());
+        EXPECT_EQ(second.input_to_sorted().data(), first.input_to_sorted().data());
+        ASSERT_NO_FATAL_FAILURE(compare(second, sorted, exec));
+    }
+    EXPECT_EQ(budget.usage().controlled_bytes, retained);
+    ASSERT_NO_FATAL_FAILURE(compare(original, initial, exec));
+}
+
+TEST(SphCellGrid, RoundedCutoffInBothDirectionsAndInputOrders) {
+    // IDs 1 and 2 occupy adjacent cells. Their separation rounds to two.
+    // IDs 3 and 4 have the same rounded separation but lie two cells apart.
+    std::vector<Particle> particles{
+        {{-2, 0, 0}, 1, 1, 0},
+        {{std::numeric_limits<real>::epsilon() / 4, 0, 0}, 1, 2, 0},
+        {{std::nextafter(real{2}, real{0}), 10, 0}, 1, 3, 0},
+        {{4, 10, 0}, 1, 4, 0}};
+    for (int order = 0; order < 2; ++order) {
+        const auto grid = checked(sph::CellGrid::build(Kokkos::Serial{}, Fields(particles).get(), 100));
+        for (std::size_t row = 0; row < particles.size(); ++row) {
+            const auto self = grid.fields().ids(grid.owned_slots()(row));
+            std::vector<std::uint64_t> ids;
+            grid.neighbors().for_each_neighbor(row, [&](LocalIndex slot, real d2) {
+                EXPECT_EQ(d2, 4);
+                ids.push_back(grid.fields().ids(slot));
+            });
+            std::vector<std::uint64_t> expected;
+            if (self <= 2)
+                expected.push_back(3 - self);
+            EXPECT_EQ(ids, expected);
+        }
+        std::reverse(particles.begin(), particles.end());
+    }
 }
 TEST(SphCellGrid, EmptyCellsShareOffsetsBetweenOccupiedRuns) {
     // Three x cells, two y cells. In x-fastest order the occupied cells are 0, 2 and 5.
@@ -319,8 +880,8 @@ TEST(SphCellGrid, CrossStepReuseAndRebuildMatchesExplicitCsr) {
     EXPECT_EQ(first.input_to_sorted().data(), reused.input_to_sorted().data());
     EXPECT_NE(first.fields().position.data(), reused.fields().position.data());
     ASSERT_NO_FATAL_FAILURE(compare(reused, within, exec));
-    const auto before = checked(sph::evaluate_density_3d(exec, first));
-    const auto after = checked(sph::evaluate_density_3d(exec, reused));
+    const auto before = density_values(exec, first.neighbors());
+    const auto after = density_values(exec, reused.neighbors());
     EXPECT_NE(before(0), after(0));
     // Both particles retain their cells, but one support edge enters and another leaves.
     EXPECT_NE(explicit_csr(initial).ids, explicit_csr(within).ids);
@@ -469,71 +1030,29 @@ TEST(SphGeometry3D, UpdatesOwnGeometryAndRetainPreviousStates) {
     detail::ResourceBudget budget;
     const auto initial = initial_particles();
     Fields input(initial);
-    const auto first = checked(sph::prepare_geometry_3d(exec, input.get(), 1000, budget, 1));
+    const auto first = checked(budgeted_grid(exec, input.get(), 1000, budget, 1));
     auto same_cell = initial;
     same_cell[0].position[0] = real{1.75};
     same_cell[1].mass = 5;
     Fields fields(same_cell);
-    const auto next = checked(sph::prepare_geometry_3d(exec, fields.get(), 1000, budget, 1,
+    const auto next = checked(budgeted_grid(exec, fields.get(), 1000, budget, 1,
                                                        first.get()));
     // Geometry owns its values; caller reuse cannot change any retained result.
     fields.position(0, 0) = 100;
     fields.mass(1) = 99;
-    ASSERT_NO_FATAL_FAILURE(compare(next->grid, same_cell, exec));
+    ASSERT_NO_FATAL_FAILURE(compare(*next, same_cell, exec));
     auto crossing = same_cell;
     std::swap(crossing[0].position, crossing[1].position);
     std::swap(crossing[2].position, crossing[3].position);
     std::reverse(crossing.begin(), crossing.end());
-    const auto latest = checked(sph::prepare_geometry_3d(exec, Fields(crossing).get(), 1000,
+    const auto latest = checked(budgeted_grid(exec, Fields(crossing).get(), 1000,
                                                          budget, 1, next.get()));
-    EXPECT_NE(next->grid.cell_begin().data(), latest->grid.cell_begin().data());
-    ASSERT_NO_FATAL_FAILURE(compare(latest->grid, crossing, exec));
-    ASSERT_NO_FATAL_FAILURE(compare(first->grid, initial, exec));
-    ASSERT_NO_FATAL_FAILURE(compare(next->grid, same_cell, exec));
+    EXPECT_NE(next->cell_begin().data(), latest->cell_begin().data());
+    ASSERT_NO_FATAL_FAILURE(compare(*latest, crossing, exec));
+    ASSERT_NO_FATAL_FAILURE(compare(*first, initial, exec));
+    ASSERT_NO_FATAL_FAILURE(compare(*next, same_cell, exec));
 }
-TEST(SphGeometry3D, VersionsDescribeGeometryLayoutAndTopologySeparately) {
-    Kokkos::Serial exec;
-    detail::ResourceBudget budget;
-    auto state = initial_particles();
-    auto previous = checked(sph::prepare_geometry_3d(exec, Fields(state).get(), 1000, budget, 1));
-    const auto update = [&] {
-        auto geometry = checked(sph::prepare_geometry_3d(exec, Fields(state).get(), 1000,
-                                                         budget, 1, previous.get()));
-        compare(geometry->grid, state, exec);
-        return geometry;
-    };
-    state[0].position[0] += real{.125};
-    auto current = update();
-    EXPECT_EQ(current->geometry.value(), previous->geometry.value() + 1);
-    EXPECT_EQ(current->layout, previous->layout);
-    EXPECT_EQ(current->topology, previous->topology);
-    previous = current;
-    state[0].mass = 7;
-    current = update();
-    EXPECT_EQ(current->geometry, previous->geometry);
-    EXPECT_EQ(current->layout, previous->layout);
-    EXPECT_EQ(current->topology, previous->topology);
-    previous = current;
-    std::reverse(state.begin(), state.end());
-    current = update();
-    EXPECT_EQ(current->layout.value(), previous->layout.value() + 1);
-    EXPECT_EQ(current->geometry, previous->geometry);
-    EXPECT_EQ(current->topology, previous->topology);
-    previous = current;
-    state[0].ghost = !state[0].ghost;
-    current = update();
-    EXPECT_EQ(current->topology.value(), previous->topology.value() + 1);
-    EXPECT_EQ(current->geometry, previous->geometry);
-    previous = current;
-    state[0].id += 123;
-    current = update();
-    EXPECT_EQ(current->topology.value(), previous->topology.value() + 1);
-    previous = current;
-    state.push_back({{0, 0, 0}, 1, 98765, 0});
-    current = update();
-    EXPECT_EQ(current->topology.value(), previous->topology.value() + 1);
-}
-TEST(SphGeometry3D, ThreeAxisCrossingAndInputReorderCompareGeometryById) {
+TEST(SphGeometry3D, ThreeAxisCrossingAndInputReorderPreserveNeighbors) {
     std::vector<Particle> state;
     for (int i = 0; i < 27; ++i)
         state.push_back({{real(i % 3 - 1) * real{1.25}, real(i / 3 % 3 - 1) * real{1.25},
@@ -542,23 +1061,17 @@ TEST(SphGeometry3D, ThreeAxisCrossingAndInputReorderCompareGeometryById) {
                          static_cast<std::uint8_t>(i % 4 == 0)});
     Kokkos::Serial exec;
     detail::ResourceBudget budget;
-    const auto first = checked(sph::prepare_geometry_3d(exec, Fields(state).get(), 64, budget, 1));
+    const auto first = checked(budgeted_grid(exec, Fields(state).get(), 64, budget, 1));
     auto crossing = state;
     std::swap(crossing.front().position, crossing.back().position);
     std::reverse(crossing.begin(), crossing.end());
-    const auto next = checked(sph::prepare_geometry_3d(exec, Fields(crossing).get(), 64,
+    const auto next = checked(budgeted_grid(exec, Fields(crossing).get(), 64,
                                                        budget, 1, first.get()));
-    EXPECT_EQ(next->geometry.value(), first->geometry.value() + 1);
-    EXPECT_EQ(next->layout.value(), first->layout.value() + 1);
-    EXPECT_EQ(next->topology, first->topology);
-    ASSERT_NO_FATAL_FAILURE(compare(next->grid, crossing, exec));
-    ASSERT_NO_FATAL_FAILURE(compare(first->grid, state, exec));
+    ASSERT_NO_FATAL_FAILURE(compare(*next, crossing, exec));
+    ASSERT_NO_FATAL_FAILURE(compare(*first, state, exec));
     std::reverse(crossing.begin(), crossing.end());
-    const auto reordered = checked(sph::prepare_geometry_3d(exec, Fields(crossing).get(), 64,
+    const auto reordered = checked(budgeted_grid(exec, Fields(crossing).get(), 64,
                                                             budget, 1, next.get()));
-    EXPECT_EQ(reordered->geometry, next->geometry);
-    EXPECT_EQ(reordered->layout.value(), next->layout.value() + 1);
-    EXPECT_EQ(reordered->topology, next->topology);
-    ASSERT_NO_FATAL_FAILURE(compare(reordered->grid, crossing, exec));
+    ASSERT_NO_FATAL_FAILURE(compare(*reordered, crossing, exec));
 }
 } // namespace

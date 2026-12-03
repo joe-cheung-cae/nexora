@@ -1,10 +1,11 @@
 #include "Pressure3D.hpp"
 
-#include <algorithm>
+#include "AdamiWallPressure3D.hpp"
+#include <solver/SolverErrors.hpp>
+
 #include <array>
-#include <cmath>
 #include <functional>
-#include <limits>
+#include <optional>
 
 namespace nexora::sph {
 namespace {
@@ -12,226 +13,249 @@ namespace {
 using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
 
 template <class A, class B> bool overlaps(const A& a, const B& b) {
-    if (!a.span() || !b.span())
+    if (!a.data() || !b.data() || !a.span() || !b.span())
         return false;
-    const auto before = std::less<const real*>{};
+    const auto before = std::less<const void*>{};
     return before(a.data(), b.data() + b.span()) && before(b.data(), a.data() + a.span());
 }
 
-bool fits_real(double value) {
-    return Kokkos::abs(value) <= std::numeric_limits<real>::max();
+bool prepare_source(const TaitEos& eos, real rho, real& pressure, real& coefficient) {
+    const real value = eos.pressure(rho);
+    if (!Kokkos::isfinite(value))
+        return false;
+    pressure = value;
+    coefficient = pressure / (rho * rho);
+    return true;
 }
 
-// log1p and expm1 retain small pressure perturbations near equilibrium.
-double tait_pressure(double rho, const WcsphParameters& p, double bulk_modulus) {
-    const double difference = rho - p.reference_density;
-    const double log_ratio = Kokkos::abs(difference) <= .5 * p.reference_density
-                                 ? Kokkos::log1p(difference / p.reference_density)
-                                 : Kokkos::log(rho / p.reference_density);
-    return bulk_modulus * Kokkos::expm1(p.gamma * log_ratio);
+std::optional<real> ghost_source_coefficient(const NeighborView3D& grid, LocalIndex slot,
+                                                const TaitEos& eos) {
+    const real density = density_at_slot_3d(grid, slot);
+    real pressure{};
+    real coefficient{};
+    if (!(density > 0 && Kokkos::isfinite(density)) ||
+        !prepare_source(eos, density, pressure, coefficient))
+        return std::nullopt;
+    return coefficient;
 }
 
-double inverse_tait(double pressure, const WcsphParameters& p, double bulk_modulus) {
-    return p.reference_density * Kokkos::exp(Kokkos::log1p(pressure / bulk_modulus) / p.gamma);
-}
-
-double wall_pressure(const CellGrid& grid, LocalIndex wall, const std::array<double, 3>& gravity,
-                     const Kokkos::View<LocalIndex*, Kokkos::HostSpace>& fluid_row,
-                     const Values::const_type& density, const Values& pressure) {
-    double numerator = 0;
-    double weights = 0;
-    const auto& fields = grid.fields();
-    const double h = grid.smoothing_length();
-    grid.for_each_neighbor_of_slot(wall, [&](LocalIndex f, double d2) {
-        if (fields.ghost(f))
-            return;
-        // The common h^-3 normalization cancels in the weighted wall average.
-        const double w = m4_weight_3d(Kokkos::sqrt(d2) / h);
-        const auto row = fluid_row(f);
-        double head = 0;
-        for (int axis = 0; axis < 3; ++axis) {
-            const double dx = double(fields.position(wall, axis)) - fields.position(f, axis);
-            head += gravity[axis] * dx;
-        }
-        numerator += (pressure(row) + density(row) * head) * w;
-        weights += w;
-    });
-    return numerator / weights;
-}
-
-bool contributes(double distance_squared, double support_squared) {
-    return distance_squared > 0 && distance_squared < support_squared;
-}
-
-std::array<double, 3>
-acceleration_at_slot(const CellGrid& grid, LocalIndex i,
-                     const Kokkos::View<const double*, Kokkos::HostSpace>& force_coefficient,
-                     double support_squared, double inverse_h5) {
-    const auto& position = grid.fields().position;
+template <class Prepare>
+std::array<real, 3>
+acceleration_at_row(const NeighborView3D& grid, std::size_t row,
+                    const Kokkos::View<const real*, Kokkos::HostSpace>& force_coefficient,
+                    real inverse_h5, const Prepare& prepare) {
+    const auto i = grid.owned_slots()(row);
     const auto& mass = grid.fields().mass;
-    const double h = grid.smoothing_length();
-    std::array<double, 3> a{};
-    grid.for_each_neighbor_of_slot(i, [&](LocalIndex j, double d2) {
-        if (!contributes(d2, support_squared))
+    const real h = grid.smoothing_length();
+    std::array<real, 3> a{};
+    grid.for_each_neighbor_with_displacement(row, [&](LocalIndex j, real d2, real dx, real dy, real dz) {
+        const real q = Kokkos::sqrt(d2) / h;
+        if (q == 0 || q >= 2 || !prepare(j))
             return;
-        const double gradient = m4_negative_radial_derivative_over_q_3d(Kokkos::sqrt(d2) / h);
-        const double pair =
+        const real gradient = m4_negative_radial_derivative_over_q_inside_support_3d(q);
+        const real pair =
             (force_coefficient(i) + force_coefficient(j)) * (gradient * inverse_h5) * mass(j);
-        for (int axis = 0; axis < 3; ++axis)
-            a[axis] += pair * (double(position(i, axis)) - position(j, axis));
+        a[0] -= pair * dx;
+        a[1] -= pair * dy;
+        a[2] -= pair * dz;
     });
     return a;
 }
 
-} // namespace
-
-std::size_t pressure_workspace_bytes_per_source(bool has_ghosts, bool fixed_walls) {
-    const auto per_ghost = sizeof(std::uint8_t) + (fixed_walls ? sizeof(LocalIndex) : 0);
-    return sizeof(double) + (has_ghosts ? per_ghost : 0);
-}
-
-Status WcsphParameters::validate() const {
-    if (!std::isfinite(reference_density) || reference_density <= 0 ||
-        !std::isfinite(sound_speed) || sound_speed <= 0 || !std::isfinite(gamma) || gamma <= 0)
-        return {StatusCode::invalid_argument,
-                "WCSPH reference density, sound speed and gamma must be finite and positive"};
-    return {};
-}
-
-Status evaluate_pressure_3d(const Kokkos::Serial& exec, const CellGrid& grid,
-                            const WcsphParameters& parameters, const Values::const_type& density,
-                            const Values& pressure, const Acceleration3D& acceleration,
-                            const std::array<double, 3>* wall_gravity) {
-    if (auto s = parameters.validate(); !s.ok())
-        return s;
-    if (wall_gravity && !std::all_of(wall_gravity->begin(), wall_gravity->end(),
-                                     [](double x) { return std::isfinite(x); }))
-        return {StatusCode::invalid_argument, "wall gravity must be finite"};
+template <bool from_step, bool check_density = !from_step, class WallAcceleration>
+Status evaluate(const Kokkos::Serial& exec, const NeighborView3D& grid, const TaitEos& eos,
+                const Values::const_type& density, const Values& pressure,
+                const Acceleration3D& acceleration, const WallAcceleration& wall_acceleration,
+                const std::array<real, 3>* gravity) {
     const auto& rows = grid.owned_slots();
     const auto count = rows.extent(0);
-    if (density.extent(0) != count || pressure.extent(0) != count ||
-        acceleration.extent(0) != count ||
-        (count && (!density.data() || !pressure.data() || !acceleration.data())) ||
-        overlaps(density, pressure) || overlaps(density, acceleration) ||
-        overlaps(pressure, acceleration))
-        return {StatusCode::invalid_argument,
-                "WCSPH requires three disjoint fields over the owned rows"};
+    if constexpr (!from_step) {
+        if (auto s = eos.validate(); !s.ok())
+            return s;
+        if (density.extent(0) != count || pressure.extent(0) != count ||
+            acceleration.extent(0) != count ||
+            (count && (!density.data() || !pressure.data() || !acceleration.data())) ||
+            overlaps(density, pressure) || overlaps(density, acceleration) ||
+            overlaps(pressure, acceleration))
+            return {StatusCode::invalid_argument,
+                    "WCSPH requires three disjoint fields over the owned rows"};
+    }
     if (!count)
         return {};
     const auto n = grid.fields().ids.extent(0);
     const auto& ghost = grid.fields().ghost;
-    const double h = grid.smoothing_length();
-    const double support = grid.support_radius();
-    const double support_squared = support * support;
-    const double inverse_h5 = 1 / (h * h * h * h * h);
-    const double bulk_modulus =
-        parameters.reference_density * parameters.sound_speed * parameters.sound_speed /
-        parameters.gamma;
+    const real h = grid.smoothing_length();
+    const real inverse_h5 = 1 / (h * h * h * h * h);
     try {
-        Kokkos::View<double*, Kokkos::HostSpace> coefficient(
+        Kokkos::View<real*, Kokkos::HostSpace> coefficient(
             Kokkos::view_alloc(exec, Kokkos::WithoutInitializing,
                                "sph.pressure_over_density_squared"),
             n);
         Kokkos::View<std::uint8_t*, Kokkos::HostSpace> needed;
         Kokkos::View<LocalIndex*, Kokkos::HostSpace> fluid_row;
-        // A Serial pass marks ghosts participating in a nonzero gradient. Distant
-        // and coincident ghosts need no pressure or reconstruction of their own density.
         const Policy owned(exec, 0, count);
+        // Grid construction admits only counts representable by LocalIndex. The
+        // count itself is distinct from every slot and every owned row, even at capacity.
+        const auto missing = static_cast<LocalIndex>(n);
         if (n != count) {
-            if (wall_gravity)
+            if (gravity)
                 fluid_row = decltype(fluid_row)(
                     Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "sph.wall.fluid_row"), n);
-            needed = decltype(needed)(Kokkos::view_alloc(exec, "sph.pressure.needed_ghost"), n);
-            Kokkos::parallel_for("sph.pressure.mark_ghosts", owned, [&](std::size_t row) {
-                const auto i = rows(row);
-                if (wall_gravity)
-                    fluid_row(i) = static_cast<LocalIndex>(row);
-                grid.for_each_neighbor_of_slot(i, [&](LocalIndex j, double d2) {
-                    if (ghost(j) && contributes(d2, support_squared))
-                        needed(j) = 1;
+            if constexpr (from_step) {
+                Kokkos::deep_copy(exec, fluid_row, missing);
+            } else {
+                // Standalone wall acceleration can alias the acceleration output.
+                // Finish reading all contributing wall inputs before force writes.
+                needed = decltype(needed)(Kokkos::view_alloc(exec, "sph.pressure.needed_ghost"), n);
+                Kokkos::parallel_for("sph.pressure.mark_ghosts", owned, [&](std::size_t row) {
+                    const auto i = rows(row);
+                    if (gravity)
+                        fluid_row(i) = static_cast<LocalIndex>(row);
+                    grid.for_each_neighbor(row, [&](LocalIndex j, real d2) {
+                        if (ghost(j)) {
+                            const real q = Kokkos::sqrt(d2) / h;
+                            if (q > 0 && q < 2)
+                                needed(j) = 1;
+                        }
+                    });
                 });
-            });
+            }
         }
-        const auto prepare_source = [&](LocalIndex slot, double rho, real& p) {
-            if (!Kokkos::isfinite(rho) || rho <= 0)
-                return false;
-            const double raw = tait_pressure(rho, parameters, bulk_modulus);
-            if (!fits_real(raw))
-                return false;
-            p = static_cast<real>(raw);
-            coefficient(slot) = double(p) / (rho * rho);
-            return true;
-        };
         std::size_t invalid{};
         Kokkos::parallel_reduce(
             "sph.pressure.owned_eos", owned,
             [&](std::size_t row, std::size_t& errors) {
-                if (!prepare_source(rows(row), density(row), pressure(row)))
+                const auto rho = density(row);
+                if constexpr (check_density) {
+                    if (!(rho > 0)) {
+                        ++errors;
+                        return;
+                    }
+                }
+                const auto slot = rows(row);
+                if constexpr (from_step) {
+                    if (n != count)
+                        fluid_row(slot) = static_cast<LocalIndex>(row);
+                }
+                if (!prepare_source(eos, rho, pressure(row), coefficient(slot)))
                     ++errors;
             },
             invalid);
         if (invalid)
             return {StatusCode::numerical_failure,
                     "invalid owned WCSPH density or pressure exceeds real range"};
-        if (n != count) {
+        if (!from_step && n != count) {
+            const NeighborView3D::Indices row_of_slot = fluid_row;
+            const Values::const_type owned_pressure = pressure;
             Kokkos::parallel_reduce(
                 "sph.pressure.ghost_eos", Policy(exec, 0, n),
                 [&](std::size_t slot, std::size_t& errors) {
                     if (!needed(slot))
                         return;
                     const auto j = static_cast<LocalIndex>(slot);
-                    if (wall_gravity) {
-                        const double raw =
-                            wall_pressure(grid, j, *wall_gravity, fluid_row, density, pressure);
-                        if (!fits_real(raw)) {
-                            ++errors;
-                            return;
-                        }
-                        const real p = static_cast<real>(raw);
-                        const double rho = inverse_tait(p, parameters, bulk_modulus);
-                        if (!fits_real(rho) || static_cast<real>(rho) <= 0) {
-                            ++errors;
-                            return;
-                        }
-                        const double wall_density = static_cast<real>(rho);
-                        coefficient(j) = double(p) / (wall_density * wall_density);
-                        return;
-                    }
-                    const double rho = density_at_slot_3d(grid, j);
-                    real p{};
-                    if (!fits_real(rho) || !prepare_source(j, static_cast<real>(rho), p))
+                    const auto source = gravity
+                        ? wall_coefficient(
+                              grid, j, row_of_slot, density, owned_pressure,
+                              wall_acceleration(j), *gravity, eos)
+                        : ghost_source_coefficient(grid, j, eos);
+                    if (source)
+                        coefficient(j) = *source;
+                    else
                         ++errors;
                 },
                 invalid);
             if (invalid)
                 return {StatusCode::numerical_failure,
-                        wall_gravity ? "invalid Adami wall pressure or inverse Tait density"
-                                     : "invalid reconstructed ghost WCSPH density or pressure "
-                                       "exceeds real range"};
+                        gravity ? "invalid Adami wall pressure or inverse Tait density"
+                              : "invalid reconstructed ghost WCSPH density or pressure "
+                                "exceeds real range"};
         }
         const decltype(coefficient)::const_type force_coefficient = coefficient;
-        Kokkos::parallel_reduce(
-            "sph.pressure.acceleration", owned,
-            [&](std::size_t row, std::size_t& errors) {
-                const auto a =
-                    acceleration_at_slot(grid, rows(row), force_coefficient, support_squared,
-                                         inverse_h5);
-                for (int axis = 0; axis < 3; axis++) {
-                    if (fits_real(a[axis]))
-                        acceleration(row, axis) = static_cast<real>(a[axis]);
-                    else
-                        ++errors;
+        const auto evaluate_forces = [&](const auto& prepare) {
+            Kokkos::parallel_reduce(
+                "sph.pressure.acceleration", owned,
+                [&](std::size_t row, std::size_t& errors) {
+                    const auto a = acceleration_at_row(grid, row, force_coefficient,
+                                                       inverse_h5, prepare);
+                    for (int axis = 0; axis < 3; ++axis) {
+                        if (Kokkos::isfinite(a[axis]))
+                            acceleration(row, axis) = a[axis];
+                        else
+                            ++errors;
+                    }
+                }, invalid);
+        };
+        if (from_step && n != count) {
+            const NeighborView3D::Indices row_of_slot = fluid_row;
+            const Values::const_type owned_pressure = pressure;
+            bool invalid_wall = false;
+            evaluate_forces([&](LocalIndex j) {
+                if (fluid_row(j) != missing)
+                    return true;
+                if (invalid_wall)
+                    return false;
+                const auto source = wall_coefficient(grid, j, row_of_slot, density, owned_pressure,
+                                                     wall_acceleration(j), *gravity, eos);
+                if (!source) {
+                    invalid_wall = true;
+                    return false;
                 }
-            },
-            invalid);
+                coefficient(j) = *source;
+                // Only owned entries serve as row indices in Adami reconstruction.
+                // For a wall, any nonsentinel value marks its coefficient ready
+                // for subsequent neighbors in this Serial force evaluation.
+                fluid_row(j) = 0;
+                return true;
+            });
+            if (invalid_wall)
+                return {StatusCode::numerical_failure, "invalid Adami wall pressure or inverse Tait density"};
+        } else {
+            evaluate_forces([](LocalIndex) { return true; });
+        }
         if (invalid)
             return {StatusCode::numerical_failure,
                     "WCSPH pressure acceleration exceeds real range"};
         return {};
-    } catch (const std::bad_alloc&) {
-        return {StatusCode::resource_exhausted, "cannot allocate WCSPH pressure scratch"};
-    } catch (const std::exception&) {
-        return {StatusCode::execution_failure, "cannot evaluate WCSPH pressure acceleration"};
-    }
+    } NEXORA_SOLVER_CATCH("cannot allocate WCSPH pressure scratch",
+                          "cannot evaluate WCSPH pressure acceleration")
 }
+} // namespace
+
+std::size_t step_pressure_workspace_bytes_per_source(bool has_walls) {
+    return sizeof(real) + (has_walls ? sizeof(LocalIndex) : 0);
+}
+
+Status evaluate_pressure_3d(const Kokkos::Serial& exec, const NeighborView3D& grid, const TaitEos& eos,
+                            const Values::const_type& density, const Values& pressure,
+                            const Acceleration3D& acceleration) {
+    return evaluate<false>(exec, grid, eos, density, pressure, acceleration,
+                           [](LocalIndex) { return std::array<real, 3>{}; }, nullptr);
+}
+
+Status evaluate_pressure_3d(const Kokkos::Serial& exec, const NeighborView3D& grid, const TaitEos& eos,
+                            const Values::const_type& density, const Values& pressure,
+                            const Acceleration3D& acceleration,
+                            const WallAcceleration3D::const_type& wall_acceleration,
+                            const std::array<real, 3>& gravity) {
+    const auto rows = grid.owned_slots().extent(0), n = grid.fields().ids.extent(0);
+    if (rows && n != rows && (wall_acceleration.extent(0) != n || !wall_acceleration.data()))
+        return {StatusCode::invalid_argument, "Adami wall acceleration must follow source slots"};
+    if (overlaps(pressure, wall_acceleration))
+        return {StatusCode::invalid_argument, "Adami wall acceleration overlaps owned pressure"};
+    const auto at_slot = [&](LocalIndex j) {
+        return std::array{wall_acceleration(j, 0), wall_acceleration(j, 1), wall_acceleration(j, 2)};
+    };
+    return evaluate<false>(exec, grid, eos, density, pressure, acceleration, at_slot, &gravity);
+}
+
+Status evaluate_step_pressure_3d(const Kokkos::Serial& exec, const NeighborView3D& grid, const TaitEos& eos,
+                                 const Values::const_type& density, const Values& pressure,
+                                 const Acceleration3D& acceleration,
+                                 const WallAccelerationAt3D& wall_acceleration,
+                                 const std::array<real, 3>& gravity, bool initial_density) {
+    if (initial_density)
+        return evaluate<true, true>(exec, grid, eos, density, pressure, acceleration, wall_acceleration, &gravity);
+    return evaluate<true>(exec, grid, eos, density, pressure, acceleration, wall_acceleration, &gravity);
+}
+
 } // namespace nexora::sph

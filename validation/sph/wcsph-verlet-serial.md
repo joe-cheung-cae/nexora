@@ -1,41 +1,36 @@
 # 三维 WCSPH 的 Velocity Verlet 与 CFL 验证
 
-Kokkos Serial 的三维窗口接收全 owned 流体的位置、质量、稳定 ID、归属、初始速度和显式初始密度。速度和密度按流体输入行排列。初始化后，调用方可释放或改写这些缓冲。每个算例指定统一的三维 M₄ 平滑长度 `h`（默认 1 m），支撑半径为 `2h`，边界非周期。Tait 表压与对称压力加速度使用本阶段流体密度。算例可另供恒定重力与 Adami 固定壁。[参与者接口](../../src/participants/sph/Participant3D.hpp) · [压力公式](wcsph-pressure-serial.md)
+Kokkos Serial 的三维参与者接收全 owned 流体的位置、质量、稳定 ID、归属、初始速度和显式初始密度。速度和密度按流体输入行排列。初始化后，调用方可释放或改写这些缓冲。每个算例指定统一的三维 M₄ 平滑长度 `h`（默认 1 m），支撑半径为 `2h`，边界非周期。Tait 表压与对称压力加速度使用本阶段流体密度。算例可另供恒定重力与 Adami 固定壁。[参与者接口](../../src/participants/sph/WcsphParticipant3D.hpp) · [压力公式](wcsph-pressure-serial.md)
 
 ## 调用
 
-下面的片段位于返回 `nexora::Status` 的函数内，应用已初始化 Kokkos。调用方给出参考密度、声速、Tait 指数和 CFL 安全系数，初始化、准备各一次，之后每个 `advance` 执行并提交一步。
+应用负责初始化 Kokkos。以下片段使用显式初速与初始密度，按给定步长和步数运行算例，并在成功或失败后关闭参与者。
 
 ```cpp
 using namespace nexora;
 sph::WcsphVerletParameters parameters{{rho0, c0, gamma}, cfl};
-sph::Participant3D fluid(initial_fields, max_cells, parameters, initial_velocity, initial_density);
+sph::WcsphParticipant3D fluid(initial_fields, max_cells, parameters, initial_velocity, initial_density);
 Simulation simulation(fluid);
-if (auto s = simulation.initialize(); !s.ok())
-    return s;
-if (auto s = simulation.prepare(); !s.ok())
-    return s;
-for (std::size_t step = 0; step < step_count; ++step) {
-    const auto limit = fluid.time_constraint(simulation.time().accepted_time).maximum_step;
-    if (auto s = simulation.advance(std::min(requested_dt, limit)); !s.ok())
-        return s;
-}
-return simulation.finalize();
+auto status = simulation.initialize();
+if (status.ok())
+    status = simulation.run(requested_dt, step_count);
+auto closed = simulation.finalize();
+return status.ok() ? closed : status;
 ```
 
-需要检查中间状态时可用 `begin_window(dt)`、`advance_trial()`、`trial_snapshot(stamp)`，再选择 `commit_window()` 或 `restore_window()`。快照以 `row_id(row)` 标识粒子，同时提供 `position`、`velocity`、`density`、`pressure` 和 `pressure_acceleration`。省略初始密度时，只能读取初态核求和诊断，开窗返回 `unsupported`。普通 ghost 的同阶段重构可由独立压力算子在给定格表上评估。
+关闭前可用 `visit_committed_rows` 按稳定 ID 读取最后成功的流体位置、速度、密度、表压及压力加速度，或用 `read_committed_wall(id)` 读取壁粒子的已提交状态。普通 ghost 的同阶段重构可由独立压力算子在给定格表上评估。
 
 ## 一步内的计算与发布
 
 | 次序 | 计算与使用的状态 |
 |---|---|
-| 开窗 | 从 accepted 快照读取声学步长上限。如果请求的 `dt` 更大，开窗失败，时钟和 accepted 状态保持原值。 |
+| 准入 | 读取已接受状态的声学与运动壁复合上限。如果请求的正 `dt` 超过上限，运行立即结束，保留已接受状态和时钟。 |
 | 半步速度与位置 | 从 accepted 的 $x_n,v_n,a_n$ 求 $v_{1/2}=v_n+(\Delta t/2)a_n$，再求 $x_{n+1}=x_n+\Delta t\,v_{1/2}$。两次半步所用的 $a$ 都是压力加速度与重力之和。使用请求的 `dt`，即使绝对时间相加发生舍入。 |
 | 更新邻域与压力 | 按新坐标更新三维格表。同格移动复用 `cellBegin` 后重新判距，跨格时重建。在旧状态和新位置的预测速度上分别求连续性密度率，取梯形平均更新 $\rho_{n+1}$，再求 $p_{n+1}$ 和 $a_{n+1}$。 |
-| 后半步速度 | 用新格表的 `sorted_to_input` 找回同一粒子的半步速度，求 $v_{n+1}=v_{1/2}+(\Delta t/2)a_{n+1}$。半步速度、位置和最终速度分别存为配置的 `real`；乘加使用 double。 |
-| 提交或恢复 | 一次发布位置、速度、密度、压力、加速度和下一步的 CFL 上限。试算期间对外查询的 CFL 上限始终来自 accepted 快照。恢复或失败会丢弃候选，旧快照在 Kokkos 生命周期内仍可读。 |
+| 后半步速度 | 用新格表的 `sorted_to_input` 找回同一粒子的半步速度，求 $v_{n+1}=v_{1/2}+(\Delta t/2)a_{n+1}$。步长在求解器入口检查后转为 `real`，半步速度、位置、最终速度和乘加运算均使用配置的 `real`。 |
+| 发布 | 成功时一次发布位置、速度、密度、压力、加速度、各组壁相位及下一步复合上限。步内失败则释放候选并保留最近成功的结果。 |
 
-速度为笛卡尔系的 m/s，压力加速度为 m/s²。每个 owned 粒子的字段组包含八个 `real`（密度、表压、三分量加速度和速度），位置随几何快照保活。格表收集完新位置后，同一试算缓冲改存连续性计算所需的速度。成功步可复用半步速度、阶段缓冲、校正密度、密度率与行映射。预算吃紧时释放已用完的工作区并重新申请所需额度。持有 trial 的读者时，预提交为全部可重绑定字段创建副本，防止后续提交影响读者。[积分算子](../../src/methods/sph/Verlet3D.cpp) · [窗口与预算](../../src/participants/sph/Participant3D.cpp) · [Velocity Verlet 公式](https://manual.gromacs.org/documentation/2024-current/reference-manual/algorithms/molecular-dynamics.html)
+速度为笛卡尔系的 m/s，压力加速度为 m/s²。每个 owned 粒子的字段组包含八个 `real`（密度、表压、三分量加速度和速度），位置随几何快照保活。格表收集完新位置后，同一试算缓冲改存连续性计算所需的速度。成功步可复用半步速度、阶段缓冲、校正密度、密度率与行映射。预算吃紧时释放已用完的工作区并重新申请所需额度。[积分算子](../../src/methods/sph/Verlet3D.cpp) · [参与者与预算](../../src/participants/sph/WcsphParticipant3D.cpp) · [Velocity Verlet 公式](https://manual.gromacs.org/documentation/2024-current/reference-manual/algorithms/molecular-dynamics.html)
 
 ## 声学 CFL 上限
 
@@ -44,17 +39,36 @@ $$
 \qquad 0<C\le1.
 $$
 
-采用配置的参考声速 $c_0$，用已提交的全步速度求最大欧氏模长。初始时计算一次，每次积分在试算速度完成后计算候选上限。空粒子集合和全静止情形取 $Ch/c_0$。等于返回上限的正步长可用，大于上限一个 double 间隔的步长也会被拒绝，由调用方决定是否缩步。该判据用于本轮压力驱动算例。[声学 CFL 的定义，式 23](https://www.sphinxsys.org/html/theory.html)
+采用配置的参考声速 $c_0$，用已提交的全步速度求最大欧氏模长。初始时计算一次，每次积分在终速完成后计算下一步的上限。空粒子集合和全静止情形的声学限为 $Ch/c_0$。float 配置还限制最大步长可由 `real` 表示；如果转换会越过声学限，公布相邻的较小 float 值。等于返回上限的正步长可用，大于上限一个 double 间隔的步长也会被拒绝，本次运行立即报告失败。存在运动壁时还要取该组全域物理采样上限与剩余定义域给出的最小值。[声学 CFL 的定义，式 23](https://www.sphinxsys.org/html/theory.html)
 
 ## 逐粒子对照
 
 参考轨迹用独立的全粒子对 CSR 核求和生成测试所供初始密度。每步按旧速度和新位置的预测速度全扫描求两阶段密度率，用校正密度和独立 CSR 计算压力力，完成两次半步速度更新和一次位置更新。生产轨迹只在格表上判距。两个轨迹按稳定 ID 精确核对邻居集合，并逐粒子核对位置、速度、密度、表压和三个加速度分量。在实际位置上另做一次独立 CSR 检查，区分累计轨迹舍入与单步力误差。[CSR 与压力对照](../../tests/methods/sph/wcsph_oracle.hpp) · [积分回归](../../tests/methods/sph/verlet_window_tests.cpp)
 
 - 两个无相互作用的粒子连续匀速推进 6 步。质量不等的受压粒子对推进 12 步（每步 0.02），各步检查三个方向的总动量以及随速度调整的 CFL 上限。
-- 8 个粒子的三维算例采用乱序输入、不同质量和初速，在 8 步中改变邻居集合。另一算例从已提交状态撤销 0.04 的试算，改用 0.01 重试，检查原 accepted 与保留的 trial。
-- 一次合法 CFL 步使新格表超过容量，检查自动回滚和较短步长重试。另测空输入、非法初速或 CFL、普通 ghost、缺显式密度时拒绝开窗，以及输入缓冲在初始化后被修改时的独立状态保留。
+- 8 个粒子的三维算例采用乱序输入、不同质量和初速，在 8 步中改变邻居集合。
+- 一次合法 CFL 步使新格表超过容量，检查失败状态、已接受结果和资源清理。另测空输入、非法初速或 CFL、普通 ghost，以及输入缓冲在初始化后被修改时的独立状态保留。
 
 第 $n$ 步的跨轨迹对照取 $e_n=256(n+1)\epsilon_{real}$。位置、速度的分量误差按 $\max(1,|\mathrm{reference}|)$ 缩放，密度按参考密度缩放，表压按 Tait 压力尺度缩放，加速度按各邻居绝对贡献的压力尺度和乘 $4e_n$ 限定。相同几何上的力对照使用压力算子更紧的单步容差。两粒子总动量残差按各轴动量绝对值之和乘 $64(n+1)\epsilon_{real}$ 检查。
+
+## 简化邻居判距与整步计算后的对照
+
+在 Apple M2 Pro（macOS 27.2.1 arm64、AppleClang 21.0.0、Kokkos 5.2.2 Serial、Release）上，用相同算例交替运行修改前后的程序。测试时间为 `2026-11-26T13:46:22+08:00` 至 `2026-11-26T13:46:44+08:00`。每组有 8,000 个流体粒子，带壁组另有 800 个固定壁粒子和 800 个运动壁粒子。每次预热 3 步，再以 0.0001 s 的步长计时 40 步，共 7 对。下表的耗时取各版本的中位数，降幅取各对降幅的中位数。每对运行的终态校验值相同。本机测试程序为 `results/nan-cleanup-round3-serial/perf.cpp`，逐次计时与校验值保存在 `results/sph-direct-arithmetic-20261126/paired-steps.jsonl`。
+
+| 工况 | 精度 | 修改前（ms/步） | 修改后（ms/步） | 配对耗时降幅 |
+|---|---|---:|---:|---:|
+| 纯流体 | float | 7.77 | 6.57 | 15.6% |
+| 纯流体 | double | 7.99 | 6.83 | 14.7% |
+| 固定壁与运动壁 | float | 8.73 | 7.14 | 18.5% |
+| 固定壁与运动壁 | double | 9.35 | 7.83 | 17.0% |
+
+Debug 的 float 和 double 分别通过 183/183 和 181/181 项 CTest，Release 分别通过 183/184 和 181/181 项。Release float 的 24³ 静水箱在修改前后均完成 2,404 步，步记录、粒子帧、压力剖面和穿墙事件四份 CSV 逐字节一致。原有验收仍有两项超标，终点箱内压力 RMS 误差为 6,714.27 Pa（门限 2,943 Pa），全程 RMS 速度峰值为 0.312283 m/s（门限 0.0767203 m/s）。[静水箱验收记录](hydrostatic-continuity-repair.md)
+
+## 移除测试专用入口后的验证
+
+在上述 Apple M2 Pro 和 Kokkos 5.2.2 Serial 环境中，截至 `2026-11-26T14:31:18+08:00`，Debug 与 Release 的 float 各通过 180 项 CTest，double 各通过 178 项。四组配置均通过依赖检查、安装消费者和单独运行的结构重排计量。关闭 `BUILD_TESTING` 的 Release 构建通过，Reference 参与者库仅包含 `Participant.cpp`。弹道轨迹通过参与者与解析解核对；格网驱逐后，两端密度变化率按粒子 ID 与独立参考核对。[弹道轨迹测试](../../tests/methods/sph/continuity_tests.cpp) · [邻居和密度变化率测试](../../tests/methods/sph/verlet_window_tests.cpp)
+
+Release float 另行回放了 24³ 静水箱的 2,404 个时间步。与本次清理前保存的同一算例相比，粒子帧、压力剖面、穿墙事件三份 CSV 逐字节一致。步记录仅 `controlled_bytes` 一列变化，每行减少 8 字节。压力和速度沿用上节记录的超标结果。
 
 ## 核求和密度版本的历史实测
 
@@ -90,8 +104,8 @@ for config in Debug Release; do
     --work-dir "build/$run" --logs "results/$run/$config" \
     --jobs 4 --precisions float double --require-network-blocked || exit 1
 done
-ctest --test-dir "build/$run/release-double" --no-tests=error -R 'Sph(VerletWindow|Continuity)\.' --output-on-failure
+ctest --test-dir "build/$run/release-double" --no-tests=error -R 'Sph(Verlet|Continuity)\.' --output-on-failure
 "build/$run/release-double/tests/methods/sph/nexora_sph_tests" \
-  --gtest_filter=SphVerletWindow.UnequalMassTrajectoryMatchesIndependentCsrAndMomentum \
+  --gtest_filter=SphVerlet.UnequalMassTrajectoryMatchesIndependentCsrAndMomentum \
   --gtest_output="xml:results/$run/trajectory-errors.xml"
 ```

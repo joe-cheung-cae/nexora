@@ -12,9 +12,8 @@
 #include <limits>
 #include <locale>
 #include <methods/sph/Density3D.hpp>
-#include <nexora/simulation/Simulation.hpp>
+#include <methods/sph/Pressure3D.hpp>
 #include <numbers>
-#include <participants/sph/Participant3D.hpp>
 #include <vector>
 
 namespace {
@@ -28,7 +27,7 @@ constexpr double field_tolerance = 4 * std::numeric_limits<real>::epsilon();
 struct TankCase {
     const char* name;
     int n;
-    double h;
+    real h;
     int layers;
     double pressure_rms_pa;
     double acceleration_residual_rms_over_g;
@@ -91,20 +90,29 @@ void measure(TankCase fixture, std::ostream* csv) {
     const double h_cubed = h_squared * fixture.h;
     const int layers = wall_layers(fixture.h, dx);
     const auto tank = make_tank(fixture.n, fixture.h);
-    const Fields fluid(tank.fluid), wall(tank.wall);
-    const sph::Velocity3D rest("initial_tank.rest", tank.fluid.size());
-    const sph::WcsphVerletParameters parameters{eos, .5, {0, 0, -gravity}, fixture.h};
-    const sph::FixedWallParticles3D fixed{wall.position, wall.mass, wall.ids};
+    auto sources = tank.fluid;
+    sources.reserve(tank.fluid.size() + tank.wall.size());
+    for (auto wall : tank.wall) {
+        wall.ghost = 1;
+        sources.push_back(wall);
+    }
+    const Fields fields(sources);
+    const Kokkos::Serial exec;
+    const auto grid = checked(sph::CellGrid::build(exec, fields.get(), 10000, {}, fixture.h));
+    const auto neighbors = grid.neighbors();
+    const auto owned_count = neighbors.owned_slots().extent(0);
+    ASSERT_EQ(owned_count, tank.fluid.size());
+    const sph::Values densities("initial_tank.density", owned_count);
+    const sph::Values pressures("initial_tank.pressure", owned_count);
+    const sph::Acceleration3D accelerations("initial_tank.pressure_acceleration", owned_count);
+    const sph::WallAcceleration3D wall_acceleration("initial_tank.wall_acceleration", sources.size());
+    const auto density_status = sph::evaluate_density_3d(exec, neighbors, densities);
+    ASSERT_TRUE(density_status.ok()) << density_status.message();
+    const auto pressure_status = sph::evaluate_pressure_3d(
+        exec, neighbors, sph::TaitEos(eos), densities, pressures, accelerations, wall_acceleration,
+        {0, 0, -gravity});
+    ASSERT_TRUE(pressure_status.ok()) << pressure_status.message();
     const auto reference = reference_layers(fixture.n, layers, dx, fixture.h);
-    sph::Participant3D participant(fluid.get(), 10000, parameters, rest, fixed);
-    Simulation simulation(participant);
-    const auto initialized = simulation.initialize();
-    ASSERT_TRUE(initialized.ok()) << initialized.message();
-    const auto prepared = simulation.prepare();
-    ASSERT_TRUE(prepared.ok()) << prepared.message();
-    const auto state = checked(participant.snapshot());
-    ASSERT_EQ(state.row_count(), tank.fluid.size());
-    EXPECT_EQ(simulation.time().accepted_steps, 0);
 
     // IDs are consecutive within each source array, independent of packed cell order.
     const auto source_by_id = [&](std::uint64_t id) -> const Particle& {
@@ -116,31 +124,37 @@ void measure(TankCase fixture, std::ostream* csv) {
     double total_mass = 0;
     double pressure_error_sum = 0;
     double acceleration_error_sum = 0;
-    for (std::size_t row = 0; row < state.row_count(); ++row) {
-        const auto id = state.row_id(row);
+    const auto& packed = neighbors.fields();
+    for (std::size_t row = 0; row < owned_count; ++row) {
+        const auto slot = neighbors.owned_slots()(row);
+        const auto id = packed.ids(slot);
         SCOPED_TRACE(id);
         ASSERT_GT(id, 0);
         ASSERT_LE(id, tank.fluid.size());
         ASSERT_FALSE(seen[id - 1]);
         seen[id - 1] = true;
-        const auto position = checked(state.position(row));
+        const std::array position{packed.position(slot, 0), packed.position(slot, 1),
+                                  packed.position(slot, 2)};
         const auto& center = source_by_id(id);
         EXPECT_EQ(position, center.position);
-        const double density = state.density(row);
-        const double pressure = checked(state.pressure(row));
-        const auto ap = checked(state.pressure_acceleration(row));
+        const double density = densities(row);
+        const double pressure = pressures(row);
+        const std::array ap{accelerations(row, 0), accelerations(row, 1), accelerations(row, 2)};
 
-        const double self_weight = sph::m4_weight_3d(0) / h_cubed;
+        const double normalization = 1 / (4 * std::numbers::pi * h_cubed);
+        const double self_weight = 4 * normalization;
         Moments observed{volume * self_weight, {}, center.mass * self_weight, 1};
         // Counts include self, wall sources and admitted q=2 neighbors, whose
         // spline weight and gradient are zero.
-        state.for_each_neighbor(row, [&](std::uint64_t source_id, double d2) {
-            const auto& source = source_by_id(source_id);
+        neighbors.for_each_neighbor(row, [&](LocalIndex source_slot, double d2) {
+            const auto& source = source_by_id(packed.ids(source_slot));
             const double q = std::sqrt(d2) / fixture.h;
-            const double w = sph::m4_weight_3d(q) / h_cubed;
+            const double inner = std::max(1 - q, 0.);
+            const double outer = std::max(2 - q, 0.);
+            const double w = normalization * (outer * outer * outer - 4 * inner * inner * inner);
             const double dz = double(source.position[2]) - position[2];
-            const double gradient = sph::m4_negative_radial_derivative_over_q_3d(q) /
-                                    (h_cubed * h_squared);
+            const double gradient = normalization * (3 * outer * outer - 12 * inner * inner) /
+                                    (q * h_squared);
             observed.partition += volume * w;
             observed.density += source.mass * w;
             for (int axis = 0; axis < 3; ++axis)
@@ -153,8 +167,11 @@ void measure(TankCase fixture, std::ostream* csv) {
         EXPECT_NEAR(observed.partition, expected.partition, 2e-13);
         for (int axis = 0; axis < 3; ++axis)
             EXPECT_NEAR(observed.gradient[axis], expected.gradient[axis], 2e-13);
-        EXPECT_NEAR(density, expected.density, field_tolerance * expected.density + 5e-10);
-        EXPECT_NEAR(density, observed.density, field_tolerance * observed.density);
+        // Each real kernel evaluation and each positive accumulation rounds;
+        // scale the error budget with the independently counted contributors.
+        const double density_tolerance = 32 * observed.count * std::numeric_limits<real>::epsilon();
+        EXPECT_NEAR(density, expected.density, density_tolerance * expected.density + 5e-10);
+        EXPECT_NEAR(density, observed.density, density_tolerance * observed.density);
         const double expected_pressure =
             tait_b * std::expm1(eos.gamma * std::log(density / eos.reference_density));
         EXPECT_NEAR(pressure, expected_pressure, field_tolerance * tait_b + 1e-8);
@@ -178,7 +195,6 @@ void measure(TankCase fixture, std::ostream* csv) {
     EXPECT_NEAR(std::sqrt(pressure_error_sum / total_mass), fixture.pressure_rms_pa, 2);
     EXPECT_NEAR(std::sqrt(acceleration_error_sum / total_mass) / gravity,
                 fixture.acceleration_residual_rms_over_g, .002);
-    ASSERT_TRUE(simulation.finalize().ok());
 }
 
 using LatticeIndex = std::array<int, 3>;
@@ -222,7 +238,7 @@ WallSet expected_wall(const WallSet& solid, const std::array<real, 3>& position,
 WallSet observed_wall(const sph::CellGrid& grid, std::size_t row, double dx) {
     WallSet observed;
     const auto& fields = grid.fields();
-    grid.for_each_neighbor(row, [&](LocalIndex slot, double d2) {
+    grid.neighbors().for_each_neighbor(row, [&](LocalIndex slot, double d2) {
         if (fields.ghost(slot) && d2 < grid.support_radius() * grid.support_radius()) {
             LatticeIndex index;
             for (int axis = 0; axis < 3; ++axis)
@@ -246,10 +262,10 @@ void compare_wall_sets(const sph::CellGrid& grid, const WallSet& solid, double d
     }
 }
 
-void check_shell(int n, double h, int layers) {
+void check_shell(int n, real h, int layers) {
     SCOPED_TRACE(n);
     SCOPED_TRACE(h);
-    const double dx = tank_size / n;
+    const real dx = real(tank_size) / real(n);
     EXPECT_EQ(wall_layers(h, dx), layers);
     const auto tank = make_tank(n, h);
     std::vector<Particle> all = tank.fluid;
@@ -310,7 +326,7 @@ TEST(SphHydrostaticInitial, FixedWallShellCoversNonzeroSupport) {
 
 TEST(SphHydrostaticInitial, AirSideStaysOpen) {
     constexpr int n = 6;
-    constexpr double dx = tank_size / n, h = 1.3;
+    constexpr real dx = real(tank_size) / real(n), h = real(1.3);
     const auto tank = make_tank(n, h);
     std::vector<Particle> all = tank.fluid;
     for (auto wall : tank.wall) {

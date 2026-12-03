@@ -41,7 +41,7 @@ constexpr double step = 0.125;
 
 enum Phase { input, initialize, advance, reorder, advance_reordered, cleanup, phase_count };
 constexpr std::array<std::string_view, phase_count> phase_names{
-    "input", "initialize_prepare", "advance", "reorder", "advance_reordered", "cleanup"};
+    "input", "initialize", "advance", "reorder", "advance_reordered", "cleanup"};
 
 void require(const Status& status) {
     if (!status.ok())
@@ -270,7 +270,7 @@ void verify(const Snapshot& state, std::size_t clusters, std::size_t rows, std::
             expected = static_cast<long double>(numerator) * scale / fixture::denominator;
         }
         const real result = state.density(row);
-        check(std::isfinite(result) && std::abs(result - expected) <=
+        check(std::abs(result - expected) <=
                                           epsilon_multiplier * eps * std::abs(expected),
               "unexpected SPH density");
         if (before_reorder)
@@ -278,18 +278,21 @@ void verify(const Snapshot& state, std::size_t clusters, std::size_t rows, std::
         rounded_sum += result;
     }
 
-    // Both double accumulation and this independent reverse sum contribute at
-    // most gamma_n each. Allow one final rounding to the configured real type.
+    // Bound the real reduction and the independent long-double reverse sum
+    // separately by gamma_n for their respective accumulation precisions.
     const long double nu = static_cast<long double>(rows - 1) *
-                           std::numeric_limits<double>::epsilon() / 2;
+                           std::numeric_limits<real>::epsilon() / 2;
+    const long double reference_nu = static_cast<long double>(rows - 1) *
+                                     std::numeric_limits<long double>::epsilon() / 2;
     const long double reference = clusters > 0
                                       ? rounded_sum
                                       : static_cast<long double>(fixture::sum_numerator) /
                                             fixture::denominator;
     const long double relative_tolerance =
-        clusters > 0 ? 2 * nu / (1 - nu) + eps : fixture::sum_epsilon * eps;
-    check(std::isfinite(state.owned_density_sum) &&
-              std::abs(state.owned_density_sum - reference) <= relative_tolerance * reference,
+        clusters > 0 ? (nu / (1 - nu) + reference_nu / (1 - reference_nu)) /
+                           (1 - reference_nu / (1 - reference_nu))
+                     : fixture::sum_epsilon * eps;
+    check(std::abs(state.owned_density_sum - reference) <= relative_tolerance * reference,
           "unexpected SPH owned density sum");
     if (before_reorder)
         check(state.owned_density_sum == before_reorder->owned_density_sum,
@@ -336,13 +339,20 @@ Sample run_sample(std::size_t clusters) {
     Participant participant(std::move(config), ParticipantId{1},
                             {.controlled_bytes = max_benchmark_view_bytes});
     Simulation simulation(participant);
+    const auto require_lifecycle = [&](const Status& status) {
+        if (!status.ok()) {
+            const auto cleanup_status = simulation.finalize();
+            if (!cleanup_status.ok())
+                std::cerr << "benchmark finalization failed: " << cleanup_status.message() << '\n';
+            require(status);
+        }
+    };
     sample.measure(initialize, [&] {
-        require(simulation.initialize());
-        require(simulation.prepare());
+        require_lifecycle(simulation.initialize());
     });
     Snapshot committed;
     sample.measure(advance, [&] {
-        require(simulation.advance(step));
+        require_lifecycle(simulation.run(step));
         committed = require(participant.snapshot());
     });
     if (validate)
@@ -374,7 +384,7 @@ Sample run_sample(std::size_t clusters) {
 
     Snapshot advanced;
     sample.measure(advance_reordered, [&] {
-        require(simulation.advance(step));
+        require_lifecycle(simulation.run(step));
         advanced = require(participant.snapshot());
     });
     if (validate)
