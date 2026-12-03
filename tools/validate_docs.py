@@ -252,7 +252,7 @@ def check_docs(build, precision):
     for name in compounds:
         require(not name.startswith(("nexora::sph::", "nexora::reference::"))
                 and name not in {"nexora::sph", "nexora::reference", "nexora::app::PrescribedMotion",
-                                 "nexora::app::MotionConfig", "PrescribedMotion.hpp"},
+                                 "nexora::app::MotionConfig", "PrescribedMotion.hpp", "sph_maintainer"},
                 f"{build}: internal implementation in the public API index: {name}")
     for name in index.findall(".//name"):
         require(not re.search(r"(?:^|::)detail(?:::|$)|\bFieldIssuer\b", name.text or ""),
@@ -369,6 +369,44 @@ def check_collaboration(page, definition, compounds, origin, usage, *, bases=(),
                             edge_labels={name: member for member, name in usage.items()})
 
 
+def check_sph_guide(docs, index, home):
+    guide_id = "sph_maintainer"
+    entries = {entry.get("refid"): entry for entry in index.findall("compound")}
+    require(guide_id in entries and entries[guide_id].get("kind") == "page",
+            f"{docs}: missing WCSPH guide from the XML index")
+    guide = Page(docs / "html" / f"{guide_id}.html")
+    require(guide.path.name in home.links, f"{home.path}: missing link to the WCSPH guide")
+    sections = ("sph_particle_storage", "sph_spatial_operators", "sph_step_publication", "sph_prescribed_walls")
+    for section in sections:
+        require(section in guide.anchors and f"#{section}" in guide.links,
+                f"{guide.path}: missing table-of-contents target {section}")
+    require_phrases(guide.text, ("neighbor-minus-center displacement", "39 consecutive centered steps",
+                                "preceding level's read leases", "closed right endpoint"), guide.path)
+
+    definition = ET.parse(docs / "xml" / f"{guide_id}.xml").find("compounddef")
+    references = {ref.get("refid"): ref for ref in definition.findall("detaileddescription//ref")}
+    targets = {}
+    for refid, ref in references.items():
+        page_id, anchor = refid.rsplit("_1", 1) if ref.get("kindref") == "member" else (refid, None)
+        entry = entries.get(page_id)
+        require(entry is not None, f"{guide.path}: missing indexed target {refid}")
+        if page_id not in targets:
+            targets[page_id] = (Page(docs / "html" / f"{page_id}.html"),
+                                ET.parse(docs / "xml" / f"{page_id}.xml").find("compounddef"))
+        page, target = targets[page_id]
+        href = page.path.name
+        if anchor:
+            require(any(member.get("refid") == refid for member in entry.findall("member")),
+                    f"{guide.path}: missing indexed member {refid}")
+            require(anchor in page.anchors, f"{page.path}: missing member anchor {anchor}")
+            target = target.find(f"sectiondef/memberdef[@id='{refid}']")
+            href += f"#{anchor}"
+        require(href in guide.links, f"{guide.path}: missing rendered link to {href}")
+        require(target is not None and description(target, (), href),
+                f"{guide.path}: missing documentation at {href}")
+    return {"page": str(guide.path), "sections": sections, "documented_targets": len(references)}
+
+
 def check_internal_docs(build):
     docs = build / "docs-internal"
     index = ET.parse(docs / "xml/index.xml").getroot()
@@ -473,7 +511,8 @@ def check_internal_docs(build):
             and "Collaboration diagram" not in leaf.text and UML_LEGEND_LINK not in leaf.links,
             f"{leaf.path}: leaf class has an empty collaboration section")
     return {"index": str(home.path), "inheritance_images": inheritance_images, "private_attribute_count": len(xml_anchors),
-            "private_attributes": member_types, "collaboration": collaboration, "leaf": str(leaf.path)}
+            "private_attributes": member_types, "collaboration": collaboration, "leaf": str(leaf.path),
+            "sph_guide": check_sph_guide(docs, index, home)}
 
 
 def check_bad_docs(work, log, doxygen, generated_config):

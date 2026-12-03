@@ -1,5 +1,8 @@
 #include "SphBoundary.hpp"
 
+/// @file
+/// Capture boundary reference records and resolve stable IDs within a wall group.
+
 #include <Kokkos_Sort.hpp>
 #include <algorithm>
 #include <utility>

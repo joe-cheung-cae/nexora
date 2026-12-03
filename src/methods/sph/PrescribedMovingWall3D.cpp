@@ -1,5 +1,8 @@
 #include "PrescribedMovingWall3D.hpp"
 
+/// @file
+/// Certify wall trajectory times and transform reference particles from a stage sample.
+
 #include <algorithm>
 #include <cmath>
 #include <new>
@@ -18,7 +21,7 @@ bool finite_vector(const Vector& value) {
 Vector arm_at(const Vector& reference, const Vector& center) {
     return {reference[0] - center[0], reference[1] - center[1], reference[2] - center[2]};
 }
-// Convert exceptions from application callbacks into step failures.
+/// Convert exceptions crossing the application callback boundary into step failures.
 template <class F, class... Args>
 auto call_trajectory(const F& f, Args... args) -> decltype(f(args...)) {
     try {

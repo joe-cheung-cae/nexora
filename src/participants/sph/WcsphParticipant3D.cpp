@@ -89,6 +89,7 @@ View allocate(const Kokkos::Serial& exec, const char* label, std::size_t rows) {
     return View(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, std::string(label)), rows);
 }
 
+// Reject callback reentry until scope exit, including failure exits. Callers serialize threads.
 struct ActiveScope {
     explicit ActiveScope(bool& active) : active(active) {
         active = true;
@@ -161,6 +162,7 @@ BindFields3D WcsphParticipant3D::bind_fields(WcsphState3D& candidate) const {
                         if (auto status = write({.density = grant.view()}); !status.ok())
                             return status;
                     }
+                    // End overwrite access before issuing the candidate's persistent read lease.
                     auto field = read_field(Values::const_type(values),
                                             density_field(FieldAccess::read), stamp);
                     candidate.density_storage = std::move(storage);
@@ -257,6 +259,8 @@ Status WcsphParticipant3D::initialize_at_finite_time(double time) {
         }
         NEXORA_SOLVER_CATCH(allocation_message, execution_message)
     }();
+    // Inputs remain retained on failure, allowing initialization to be retried with a fresh
+    // stepper.
     if (!result.ok()) {
         step_.reset();
         exec_.reset();

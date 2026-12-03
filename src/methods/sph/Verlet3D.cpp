@@ -8,20 +8,24 @@
 
 namespace nexora::sph {
 namespace {
+/// Sized Serial range for fluid integration and speed reductions.
 using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
 
+/// Admit a finite positive uniform smoothing length.
 Status validate_length(real h) {
     if (!std::isfinite(h) || h <= 0)
         return {StatusCode::invalid_argument, "WCSPH smoothing length must be finite and positive"};
     return {};
 }
 
+/// Admit an acoustic safety factor in (0, 1].
 Status validate_cfl(real cfl) {
     if (!(cfl > 0 && cfl <= 1))
         return {StatusCode::invalid_argument, "WCSPH CFL safety factor must be in (0,1]"};
     return {};
 }
 
+/// Detect intersecting nonempty view spans before a standalone drift writes either output.
 template <class A, class B>
 bool overlaps(const A& a, const B& b) {
     if (!a.span() || !b.span())
@@ -30,11 +34,13 @@ bool overlaps(const A& a, const B& b) {
     return before(a.data(), b.data() + b.span()) && before(b.data(), a.data() + a.span());
 }
 
+/// Check the shared row extent and require storage only when a row will be accessed.
 template <class... Views>
 bool valid_fields(std::size_t n, const Views&... views) {
     return ((views.extent(0) == n && (!n || views.data() != nullptr)) && ...);
 }
 
+/// Check all Cartesian components before accepting gravity as a constant body acceleration.
 Status validate_gravity(const std::array<real, 3>& gravity) {
     for (const real component : gravity)
         if (!std::isfinite(component))
@@ -42,12 +48,14 @@ Status validate_gravity(const std::array<real, 3>& gravity) {
     return {};
 }
 
+/// Check standalone kick-drift time and gravity before writing any trial component.
 Status check_step(real dt, const std::array<real, 3>& gravity) {
     if (!std::isfinite(dt) || dt <= 0)
         return {StatusCode::invalid_argument, "Verlet step must be finite and positive"};
     return validate_gravity(gravity);
 }
 
+/// Store each representable half kick and drift on owned slots and reduce component failures.
 Status write_kick_drift(const Kokkos::Serial& exec, const CellGrid& accepted,
                         const Velocity3D::const_type& velocity,
                         const Acceleration3D::const_type& acceleration, real dt,
@@ -84,17 +92,20 @@ Status write_kick_drift(const Kokkos::Serial& exec, const CellGrid& accepted,
     return {};
 }
 
+/// Square the three stored real components for the acoustic-limit reduction.
 real speed_squared(const Velocity3D& velocity, std::size_t row) {
     const real x = velocity(row, 0), y = velocity(row, 1), z = velocity(row, 2);
     return x * x + y * y + z * z;
 }
 
+/// Translate an owned row between adjacent time layers, taking an empty map as identity.
 std::size_t mapped_row(const NeighborView3D::Indices& rows, std::size_t row) {
     return rows.extent(0) ? rows(row) : row;
 }
 
+/// Scale the AB2 correction `dt^2 * rate_change / (2*previous_dt)` by binary exponents
+/// when its coefficient alone would overflow or lose precision through underflow.
 real slope_increment(real dt, real previous_dt, real rate_change) {
-    // The slope coefficient alone can overflow or underflow before multiplication by a rate.
     if (!std::isfinite(rate_change))
         return rate_change;
     int dt_exponent, previous_exponent, rate_exponent;
@@ -105,9 +116,12 @@ real slope_increment(real dt, real previous_dt, real rate_change) {
                       2 * dt_exponent - previous_exponent + rate_exponent - 1);
 }
 
+/// Apply the selected time formula to one real density or Cartesian velocity component.
 struct IntegrateQuantity3D {
+    /// Same scheme choice for every component and owned row in one step.
     using TimeScheme = central_difference_step::TimeScheme3D;
 
+    /// Precompute only the factors used by the active integration formula.
     explicit IntegrateQuantity3D(central_difference_step::TimeWeights3D time)
         : scheme(time.scheme),
           dt(time.dt),
@@ -117,6 +131,9 @@ struct IntegrateQuantity3D {
                            ? dt * (real{.5} * (dt / time.previous_dt))
                            : real{0}) {}
 
+    /// Read previous-layer fields lazily so startup needs neither, centered needs only the
+    /// previous value, and AB2 needs only the previous rate. A constant body term cancels
+    /// out of the AB2 rate difference.
     template <class PreviousValue, class PreviousRate>
     real operator()(real value, real rate, const PreviousValue& previous_value,
                     const PreviousRate& previous_rate, real constant_rate = 0) const {
@@ -140,11 +157,11 @@ struct IntegrateQuantity3D {
         return euler;
     }
 
-    TimeScheme scheme;
-    real dt;
-    real previous_dt;
-    real centered_duration;
-    real slope_weight;
+    TimeScheme scheme;       ///< Selected update formula.
+    real dt;                 ///< Admitted duration in real precision.
+    real previous_dt;        ///< Previous duration used by the AB2 correction.
+    real centered_duration;  ///< Twice the equal step, with a two-increment fallback on overflow.
+    real slope_weight;       ///< AB2 rate-difference factor, with an exponent-scaled fallback.
 };
 
 }  // namespace

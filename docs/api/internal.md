@@ -27,6 +27,9 @@ generated C++ API reference covers installed headers and extension points.
 - [PrescribedMotion](@ref nexora::app::PrescribedMotion) supplies an
   expression-driven trajectory and owns the motion state on the application side.
 
+Follow the [three-dimensional WCSPH guide](@ref sph_maintainer) from particle
+input and neighbor traversal through the numerical stages and state publication.
+
 ## Read a class page
 
 Use navigation or search to find a type and the shortcuts near its title to

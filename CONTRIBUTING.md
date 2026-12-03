@@ -92,7 +92,8 @@ alias. It also checks that Doxygen fails with the expected diagnostics for a
 wrong `@param` name and an unresolved explicit `@ref`. For the internal
 reference it checks the same type links and relationships in the overview
 and detailed SVGs, the field declarations in UML nodes, and the private
-member table. Open the
+member table. It also checks the WCSPH guide's navigation, rendered text and
+links to documented declarations. Open the
 float build's `docs-internal/html/index.html` to review class pages and their
 clickable diagrams offline.
 

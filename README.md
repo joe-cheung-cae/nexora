@@ -41,6 +41,8 @@ cmake --build build/api-docs --target nexora_internal_docs
 ```
 
 Open `build/api-docs/docs-internal/html/index.html` in a browser for offline use.
+Follow **Three-dimensional WCSPH** from the maintainer home page for particle
+layout, numerical stages, state publication and prescribed wall motion.
 See the [contribution guide](CONTRIBUTING.md#api-documentation) for validation.
 
 - [Build and validation](docs/architecture/build-and-validation.md)

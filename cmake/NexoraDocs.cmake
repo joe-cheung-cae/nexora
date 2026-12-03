@@ -90,6 +90,7 @@ list(APPEND DOXYGEN_STRIP_FROM_INC_PATH "${PROJECT_SOURCE_DIR}/src"
      "${PROJECT_SOURCE_DIR}/apps/nexora" "${nexora_docs_cli_binary_dir}" "${PROJECT_SOURCE_DIR}/apps")
 doxygen_add_docs(nexora_internal_docs
     "${PROJECT_SOURCE_DIR}/docs/api/internal.md"
+    "${PROJECT_SOURCE_DIR}/docs/api/wcsph.md"
     "${PROJECT_SOURCE_DIR}/include/nexora"
     "${PROJECT_SOURCE_DIR}/src"
     "${PROJECT_SOURCE_DIR}/apps/nexora"
