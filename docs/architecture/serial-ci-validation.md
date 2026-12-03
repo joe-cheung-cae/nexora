@@ -83,9 +83,9 @@ review 发现 job 级 `env` 无法引用 `runner.temp`。工作流改为在首�
 | Release float | 155/155 | 1/1 | 3/3 | `2026-11-25T09:43:37+08:00` |
 | Release double | 154/154 | 1/1 | 3/3 | `2026-11-25T09:44:12+08:00` |
 
-四组依赖图检查和 80 位 Reference Decimal oracle 均通过。源树和搬迁 CLI 验证了预排非等长步、严谨的舍入时钟与第二步数值溢出时退出 1。运行失败后未输出成功摘要。WCSPH 用例检查每次成功发布的字段与时钟、下步声学限制、运动组实际跨度、有限右端发布以及晚期数值与授权分配失败。固定 CSR 用例检查连续发布、重排、旧只读快照与预算。
+四组依赖图检查和 80 位 Reference Decimal oracle 均通过。源树和搬迁 CLI 验证了预排非等长步、严谨的舍入时钟与第二步数值溢出时退出 1。运行失败后未输出成功摘要。WCSPH 用例检查每次成功发布的字段与时钟、下步声学限制、运动组实际跨度、有限右端发布以及晚期数值与授权分配失败。当时的一维固定 CSR 用例检查连续发布、重排、旧只读快照与预算。[历史验证源码与记录](https://github.com/joe-cheung-cae/nexora/blob/654c35577b47057787ff913927c0d302bca2a710/validation/sph/serial.md)
 
-独立 Release double 水箱轨迹以 `n=6` 执行 601 步到 `t=2.34765625`。216 粒子均在箱内，固壁穿越数为零。四份 CSV 与上一轮本地 `final/tank-6` 记录逐字节一致。固定 CSR benchmark 在 Debug float 的 4,096 组和 Release double 的 262,144 组运行完成，包含冻结输入、重排与内置数值对照。另以 `BUILD_TESTING=OFF` 构建 Release double，正常 CLI 算例发布 3 步，晚期溢出算例退出 1。详细日志见本地 `build/single-run-acceptance/` 与 `build/single-run-validation/`。
+独立 Release double 水箱轨迹以 `n=6` 执行 601 步到 `t=2.34765625`。216 粒子均在箱内，固壁穿越数为零。四份 CSV 与上一轮本地 `final/tank-6` 记录逐字节一致。同一历史修订的一维 benchmark 在 Debug float 的 4,096 组和 Release double 的 262,144 组运行完成，包含冻结输入、重排与内置数值对照。另以 `BUILD_TESTING=OFF` 构建 Release double，正常 CLI 算例发布 3 步，晚期溢出算例退出 1。详细日志见本地 `build/single-run-acceptance/` 与 `build/single-run-validation/`。
 
 ## 运动壁域宽与终点诊断复验
 

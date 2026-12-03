@@ -2,6 +2,8 @@
 
 以下 M0–M5 与后续复审记录对应当时使用窗口接口的版本。现行单求解器的步长准入、有限轨迹终点和状态发布约定见[WCSPH 现行契约](../../docs/architecture/sph-3d-refactor-plan.md#现行单求解器契约)。
 
+下文的一维固定 CSR 测试和 benchmark 是已移除夹具的历史记录。移除后的复验于 `2026-12-03T14:09:24+08:00` 完成。macOS arm64、AppleClang 21.0.0 和 Kokkos 5.2.2 Serial 的 Debug、Release 均通过 float 198 项、double 196 项 CTest，含搬迁安装消费、三维格网的独立 CSR 对照及通用拓扑的独立列重排。[三维格网测试](../../tests/methods/sph/cell_grid_tests.cpp) · [通用拓扑测试](../../tests/data/entity_topology_tests.cpp)
+
 ## M0 固定对照
 
 实施起点为 `bbc301cad481ce6e85706f139398027dbf823e10`。集成分支从 `de1f36cade3a2b6208ef2c78449ffbe52041e92a` 创建。这两次提交的差异仅为重构计划。按计划所列路径复算原实施补丁，SHA-256 为 `12838aaebeac7c2200ee1e28ee16eeea7232125ba950c9734233371a0270424f`。[迁移计划](../../docs/architecture/sph-3d-refactor-plan.md#m0-固定对照)

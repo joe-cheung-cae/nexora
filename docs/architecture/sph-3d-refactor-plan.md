@@ -317,10 +317,10 @@ M1 与 M2 均从 M0 登记的同一个实施提交并行开始。分别从该提
 
 ### M0 固定对照
 
-| M0 对照 | 源码状态和用途 | 一维 fixed CSR / 三维 SPH |
+| M0 对照 | 源码状态和用途 | 当时的 CTest 数量（一维固定 CSR / 三维 SPH） |
 |---|---|---|
 | 历史数值对照 | `ce54294`，冻结 Release double 固定壁 6³ 的四份 CSV，保留原独立 CSR、全扫描及力学参考 | 历史 Serial 四种精度/构建组合各 7 / 56 项 |
-| M1/M2 实施起点 | `bbc301cad481ce6e85706f139398027dbf823e10`，包含试算接口迁移和 SPH 数值校验 | 当前 CTest 发现 Debug float 7 / 59 项，Release double 7 / 58 项。两者相差一项 float 专用的窄化边界测试 |
+| M1/M2 实施起点 | `bbc301cad481ce6e85706f139398027dbf823e10`，包含试算接口迁移和 SPH 数值校验 | Debug float 7 / 59 项，Release double 7 / 58 项。两者相差一项 float 专用的窄化边界测试 |
 
 在仓库根目录运行下面的命令，可复核实施起点相对原基线的补丁。路径覆盖本轮窗口接口、数值实现、固定 CSR 夹具、测试及 Serial 验证器的全部已跟踪改动，计划文档可以独立修订。此实现补丁的 SHA-256 为 `12838aaebeac7c2200ee1e28ee16eeea7232125ba950c9734233371a0270424f`。
 
@@ -331,13 +331,13 @@ git diff --no-ext-diff --no-textconv --binary --full-index --no-renames --no-col
   | shasum -a 256
 ```
 
-在历史对照和实际实施起点分别记录编译器、精度、Kokkos、选项和输入。保留历史四份 CSV、关键步的分配/复制/fence 和预算下界，供后续同配置比较。用各构建目录的 `ctest --show-only=json-v1` 分别按完整名前缀 `nexora_sph_fixed_csr_tests.` 和 `nexora_sph_tests.` 归档发现清单。标出快照或无密度入口的调用者、四组静水初态及判据。安装消费者和轨迹驱动另记。[历史 Serial 记录](../../validation/sph/serial.md) · [6³ 轨迹复验](../../validation/sph/hydrostatic-continuity-repair.md#solver-cleanup-trajectory)
+在两个历史修订的构建目录中，用 `ctest --show-only=json-v1` 可按完整名前缀 `nexora_sph_fixed_csr_tests.` 和 `nexora_sph_tests.` 核对清单。历史对照记录了编译器、精度、Kokkos、选项、输入、四份 CSV、关键步的分配/复制/fence 和预算下界。安装消费者和轨迹驱动另记。[M0 的历史 Serial 记录](https://github.com/joe-cheung-cae/nexora/blob/ce542944c4b3d42e7309bf77d0085b9b70fd1328/validation/sph/serial.md) · [6³ 轨迹复验](../../validation/sph/hydrostatic-continuity-repair.md#solver-cleanup-trajectory)
 
 ### M1 提取 EOS 与固定壁采样
 
 - 在现有方法 target 提取 `TaitEos`、`AdamiWallPressure3D` 与 `SphBoundary`。在现有固定壁装配、`Participant3D::compute/integrate`、连续性与 Verlet 调用点接通 `FixedWall3D`。各调用点从原壁输入按 ID 取得质量及参考位置，取样得到位置和零速度、零加速度，分别供几何、连续性及壁压使用。将压力入口的可空重力和 Verlet 的固定壁布尔开关替换为实际阶段输入。M1 借用当前只读格网，M2 再统一为 `NeighborView3D`。普通 ghost 继续按任意源槽重构密度，三类源共享对称力核。按实际数组预留压力 scratch。
 - 在已有 `tests/methods/sph/adami_wall_tests.cpp` 中新增并登记 `nexora_sph_tests.SphAdamiWall.WallPressureAndForcesMatchIndependentReference`。固定几何、壁槽、壁加速度与重力，仅改变一个邻近流体的显式密度。两份输入分别调用私有头声明的生产 `wall_pressure` 和 `wall_coefficient`，核对窄化前的中间壁压与用于受力的壁源系数。再经同一输入的正常固定壁参与者 → `Pressure3D::evaluate` 路径读取流体 Tait 表压和压力加速度。各项期望从输入独立全扫描求得，按基线精度次序求系数。安排一个非重合流体使壁被标记，再用另一颗与壁重合的异 ID 流体验证 `W(0)` 贡献。保留原有固定壁受力与恢复用例、普通 ghost 三粒子对照、近参考密度两侧、负表压与合力、湿壁反算失败及缩步、纯重力自由落体和零 owned 行的零压力 scratch。[现有独立力学对照](../../tests/methods/sph/adami_wall_tests.cpp#L78-L152)
-- 将 Adami 生产实现列入现有 `nexora_methods_sph`。上述测试直接包含 `<methods/sph/AdamiWallPressure3D.hpp>`，继续编入 `nexora_sph_tests`，将新增用例全名写入 `verify_precision`。在 `check_internal_include` 的 SPH 通用放行前识别该私有头，允许生产压力/Adami 实现使用。测试侧的直接包含许可仅授予 `tests/methods/sph/adami_wall_tests.cpp`。在 `policy_self_test` 核对这条文件到头的正例，拒绝无关格网测试及其 oracle、CLI、公共头、安装消费者和一维夹具直接包含该头，保留方法引用参与者头的拒绝反例。按实际解析的内部头核对规范路径与相对包含写法。将 `AdamiWallPressure3D.hpp` 以及新 EOS/壁私有头加入 `VerifyInstall.cmake` 的排除清单，沿用目录过滤，并按文件名检查搬迁后的安装树。实现与声明留在现有私有目标中。[方法目标](../../src/methods/sph/CMakeLists.txt) · [测试源清单](../../tests/methods/sph/CMakeLists.txt) · [依赖守卫](../../tools/check_dependencies.py) · [安装检查](../../tests/package/VerifyInstall.cmake)
+- 将 Adami 生产实现列入现有 `nexora_methods_sph`。上述测试直接包含 `<methods/sph/AdamiWallPressure3D.hpp>`，继续编入 `nexora_sph_tests`，将新增用例全名写入 `verify_precision`。在 `check_internal_include` 的 SPH 通用放行前识别该私有头，允许生产压力/Adami 实现使用。测试侧的直接包含许可仅授予 `tests/methods/sph/adami_wall_tests.cpp`。在 `policy_self_test` 核对这条文件到头的正例，拒绝无关格网测试及其 oracle、CLI、公共头和安装消费者直接包含该头，保留方法引用参与者头的拒绝反例。按实际解析的内部头核对规范路径与相对包含写法。将 `AdamiWallPressure3D.hpp` 以及新 EOS/壁私有头加入 `VerifyInstall.cmake` 的排除清单，沿用目录过滤，并按文件名检查搬迁后的安装树。实现与声明留在现有私有目标中。[方法目标](../../src/methods/sph/CMakeLists.txt) · [测试源清单](../../tests/methods/sph/CMakeLists.txt) · [依赖守卫](../../tools/check_dependencies.py) · [安装检查](../../tests/package/VerifyInstall.cmake)
 
 ### M2 提取查询视图并修正格网准入
 
@@ -383,7 +383,7 @@ git diff --no-ext-diff --no-textconv --binary --full-index --no-renames --no-col
 - **预提交准备失败。** 让真实参与者先成功走完整个数值步，记录该候选的分配身份。在隔离的 Serial 测试进程中，仅在预提交期间对宿主分配触发一次 `bad_alloc`。按正常调用观察到的分配点逐个复跑，覆盖前一字段已重签、后续 grant 或待发布对象创建失败的路径。故障由测试端控制，触发后立即解除，让清理和恢复正常执行。通过 `Simulation::commit_window` 验证预提交返回 `resource_exhausted`，待发布状态未对外可见，协调器恢复并关闭窗口。核对部分授权及候选票据已释放，旧字段、行表、版本、上限、时钟和步数与开窗前相同，同起点正常重试与直接运行一致。受控数值字节与宿主授权分配分别记录。[现行同存储重签](../../src/participants/sph/Participant3D.cpp#L561-L609) · [数据授权实现](../../src/data/FieldAccess.cpp)
 
 - **预提交后的两个出口**均走真实参与者。从一份非初始提交状态，全程直接驱动参与者，成功开窗、advance 并调用匹配的 `prepare_commit`（`Simulation::commit_window` 会连续调用两个提交方法）。此时拒读，直接 `restore_window` 后从行表读回已提交字段及行序，从持有对象核对版本及上限，从 `resource_usage` 核对额度。原步重放和合法缩步各与同起点直接运行比较。另经真实 `Simulation` 正常发布同一算例。核验四字段在预提交取得下一 accepted 的新授权，底层 Kokkos 分配记录与试算时相同。主动恢复释放待发布对象及其四个新授权。合法发布只有拥有句柄转移，零新绑定、零字段分配／复制，行表分配身份连贯，时钟和步数恰推进一次。可在私有持有对象的测试中对照所有权与 stamp，并用分配事件验证。现有 Simulation 替身继续覆盖通用参与者预提交／提交失败的协调行为。旧“保留 trial 读者才复制四字段”的预算分支随读取入口删除。
-- 整体复验阶段源清单、依赖守卫正反例与实际目标图，运行搬迁安装消费者 `nexora_install_consumer`，检查新旧私有头、库和导出目标均未泄漏。`BUILD_TESTING=OFF` 独立构建三维私有目标，一维 fixed CSR 夹具仍仅用于回归及显式 benchmark。核对 Serial 必跑清单与实际执行结果，包括直接调用算子的四组静水初态和普通 ghost 三粒子对照。
+- 整体复验阶段源清单、依赖守卫正反例与实际目标图，运行搬迁安装消费者 `nexora_install_consumer`，检查新旧私有头、库和导出目标均未泄漏。`BUILD_TESTING=OFF` 独立构建三维私有目标。核对 Serial 必跑清单与实际执行结果，包括直接调用算子的四组静水初态和普通 ghost 三粒子对照。
 
 ### M5 实现并验收指定轨迹运动壁
 
@@ -444,7 +444,7 @@ git diff --no-ext-diff --no-textconv --binary --full-index --no-renames --no-col
 
 #### 最终对照与回退
 
-完成 Debug/Release × float/double 四组 Serial 的 SPH 回归、全仓 CTest、依赖检查、Reference Decimal oracle 和搬迁安装消费。Decimal oracle 验证公共构建链。SPH 数学正确性由各 SPH 独立参考与轨迹验证。Release double 的 6³ 水箱使用与 M0 相同的工具链、输入与输出顺序。`frames.csv`、`profiles.csv`、`crossings.csv` 逐字节一致。`steps.csv` 保留原表头与列序，两边仅剔除 `controlled_bytes` 后逐字节比较，其余列含时间、步长、CFL 和数值诊断。逐步资源字节数单列对照，对资源差异逐步归因，在相同采样点重测热步六缓冲复用、受控峰值、最低可执行预算、分配、深拷贝、fence 和配对计时。以真实几何、预算或数值失败验证恢复。出现数值差异时按稳定 ID 定位首个偏差的几何、密度率、壁压或速度，再回退相应阶段。[轨迹驱动](../../tests/methods/sph/hydrostatic_trajectory.cpp) · [Serial 清理基线](../../validation/sph/serial.md) · [6³ 轨迹对照](../../validation/sph/hydrostatic-continuity-repair.md#solver-cleanup-trajectory) · [项目验证流程](../../CONTRIBUTING.md)
+完成 Debug/Release × float/double 四组 Serial 的 SPH 回归、全仓 CTest、依赖检查、Reference Decimal oracle 和搬迁安装消费。Decimal oracle 验证公共构建链。SPH 数学正确性由各 SPH 独立参考与轨迹验证。Release double 的 6³ 水箱使用与 M0 相同的工具链、输入与输出顺序。`frames.csv`、`profiles.csv`、`crossings.csv` 逐字节一致。`steps.csv` 保留原表头与列序，两边仅剔除 `controlled_bytes` 后逐字节比较，其余列含时间、步长、CFL 和数值诊断。逐步资源字节数单列对照，对资源差异逐步归因，在相同采样点重测热步六缓冲复用、受控峰值、最低可执行预算、分配、深拷贝、fence 和配对计时。以真实几何、预算或数值失败验证恢复。出现数值差异时按稳定 ID 定位首个偏差的几何、密度率、壁压或速度，再回退相应阶段。[轨迹驱动](../../tests/methods/sph/hydrostatic_trajectory.cpp) · [M0 对照](#m0-固定对照) · [6³ 轨迹对照](../../validation/sph/hydrostatic-continuity-repair.md#solver-cleanup-trajectory) · [项目验证流程](../../CONTRIBUTING.md)
 
 ## 附录 A　架构审阅与验收对照
 

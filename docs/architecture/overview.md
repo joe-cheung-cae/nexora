@@ -1,6 +1,6 @@
 # Nexora 当前架构入口
 
-修订日期 `2026-11-27`。**这是唯一有效的架构入口。Kokkos Serial CPU 已实现参考状态生命周期、P1-04 字段访问与本地传输、P1-07 SPH 代表性切片，以及三维 WCSPH 的密度、压力、中心差分时间积分、恒定重力与 Adami 壁面。完整 Phase 1 仍开放。**
+修订日期 `2026-12-03`。**这是唯一有效的架构入口。Kokkos Serial CPU 已实现参考状态生命周期、P1-04 字段访问与本地传输，以及三维 WCSPH 的密度、压力、中心差分时间积分、恒定重力与 Adami 壁面。完整 Phase 1 仍开放。**
 
 ## 1. 决策与文档效力
 
@@ -41,8 +41,6 @@ Nexora 自有数值计算和存储统一使用 Kokkos，包括默认 CPU、可�
 测试树 `tests/validation/structure` 的专用 `StructureState` 验证夹具以候选 bank 一次发布实体顺序、主字段、被动历史和 CSR。Reference 步进、快照和结构夹具的本地收发使用整组 allocation 授权，数值工作由选定的 Serial 实例执行。见 [状态重排与整组授权](structure-execution-validation.md)。
 
 Reference 的数值步同时发布主字段、历史、控制序列、诊断与版本。只读快照和独立传输缓冲各自持票，最后一个持有者释放后回收额度。
-
-P1-07 的 Serial 验证夹具用 Simulation 运行固定 CSR 的一维 M₄ 密度与 owned 归约。逐行输出与归约均使用配置的 `real`，共享一次遍历。夹具 participant 负责稳定 ID、字段授权、行列重排和结果发布，跨步读者持有完整快照。私有目标 `nexora_sph_fixed_csr_fixture` 仅供一维测试及显式构建的 `nexora_sph_benchmark` 使用。[夹具源码](../../validation/sph/fixed_csr/) · [SPH Serial 验证](../../validation/sph/serial.md)
 
 给定三维粒子状态可直接建立或更新 `CellGrid`，以只读 `NeighborView3D` 调用密度、压力或连续性算子。格网和版本比较按实际分配前预留受控额度。四组静水初态直接运行密度和固定壁压力算子。静水箱轨迹测试用解析剖面构造初态和核对误差，推进时按粒子的实际密度求压力。[格索引](../../validation/sph/cell-begin-serial.md) · [重构验收](../../validation/sph/sph-3d-refactor-serial.md) · [水箱验收](../../validation/sph/hydrostatic-continuity-repair.md)
 

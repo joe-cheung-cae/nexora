@@ -170,6 +170,20 @@ TEST(EntityTopology, Csr) {
     EXPECT_EQ(bipartite.value().rows().entity_namespace(), ns);
     EXPECT_EQ(bipartite.value().columns().entity_namespace(), col_ns);
     EXPECT_EQ(bipartite.value().columns().layout(), LayoutVersion{13});
+    const auto swapped_columns = EntityOrder::create(
+        exec, col_ns, LayoutVersion{14}, std::array{GlobalEntityId{6}, GlobalEntityId{5}});
+    ASSERT_TRUE(swapped_columns.ok());
+    const auto reordered = bipartite.value().reorder(exec, rows.value(), swapped_columns.value());
+    ASSERT_TRUE(reordered.ok());
+    const auto& adjacency = reordered.value().adjacency;
+    EXPECT_TRUE(adjacency.rows().same_order(rows.value()));
+    EXPECT_TRUE(adjacency.columns().same_order(swapped_columns.value()));
+    for (std::size_t i = 0; i < bipartite_offsets.size(); ++i)
+        EXPECT_EQ(adjacency.offsets()(i), bipartite_offsets[i]);
+    const std::array<LocalIndex, 3> swapped_indices{0, 1, 0};
+    for (std::size_t i = 0; i < swapped_indices.size(); ++i)
+        EXPECT_EQ(adjacency.indices()(i), swapped_indices[i]);
+
     const auto bad_column =
         CsrAdjacency::create(exec, rows.value(), columns.value(), TopologyVersion{14},
                              bipartite_offsets, std::array<LocalIndex, 3>{1, 0, 2});
@@ -192,20 +206,17 @@ TEST(EntityTopology, Csr) {
 TEST(EntityTopology, CapacityAndVersions) {
     const auto max_count = static_cast<std::uint64_t>(std::numeric_limits<LocalIndex>::max());
     ASSERT_TRUE(checked_entity_count(max_count).ok());
-    ASSERT_FALSE(checked_entity_count(max_count + 1).ok());
+    const auto overflowing_count = checked_entity_count(max_count + 1);
+    EXPECT_EQ(overflowing_count.status().code(), StatusCode::invalid_argument);
+    EXPECT_EQ(overflowing_count.status().message(), "integer conversion out of range");
     ASSERT_TRUE(checked_array_bytes(3, sizeof(Offset)).ok());
     ASSERT_TRUE(!checked_array_bytes(std::numeric_limits<std::uint64_t>::max(),
                                      std::numeric_limits<std::size_t>::max())
                      .ok());
-    ASSERT_FALSE(
-        checked_csr_capacity(max_count, max_count, std::numeric_limits<std::uint64_t>::max()).ok());
+    ASSERT_FALSE(checked_csr_bytes(max_count, std::numeric_limits<std::uint64_t>::max()).ok());
     const auto max_entries_without_multiply_overflow =
         static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max() / sizeof(LocalIndex));
-    ASSERT_FALSE(checked_csr_capacity(1, 1, max_entries_without_multiply_overflow).ok());
-    const auto overflowing_rows =
-        checked_csr_capacity(std::numeric_limits<std::uint64_t>::max(), 0, 0);
-    EXPECT_EQ(overflowing_rows.status().code(), StatusCode::invalid_argument);
-    EXPECT_EQ(overflowing_rows.status().message(), "integer conversion out of range");
+    ASSERT_FALSE(checked_csr_bytes(1, max_entries_without_multiply_overflow).ok());
     ASSERT_FALSE(
         checked_next_version(LayoutVersion{std::numeric_limits<std::uint64_t>::max()}).ok());
     ASSERT_FALSE(checked_increment(std::numeric_limits<std::uint64_t>::max()).ok());

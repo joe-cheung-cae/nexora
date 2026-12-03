@@ -530,8 +530,6 @@ def verify_precision(args, profile, precision):
         "nexora_solver_error_tests.SolverErrors.RejectsSuccessfulStatusAtTheThrowSite",
         "nexora_reference_tests.Reference.EulerConvergence",
         "nexora_reference_tests.Reference.NonDyadicStepMatchesEulerOracle",
-        "nexora_sph_fixed_csr_tests.Sph.FrozenLayoutAndReorder",
-        "nexora_sph_fixed_csr_tests.Sph.MultiStepRunPublishesEachStepOnce",
         "nexora_reference_tests.Reference.LaterNumericalFailureKeepsCompletedStep",
         "nexora_reference_tests.Reference.StableTransferHandlesBothSignsAtRealLimit",
         "nexora_simulation_tests.SimulationTest.RunsScheduleAndPublishesEachStepOnce",

@@ -108,4 +108,4 @@ ctest --test-dir build/sph-002-rerun/release-double --no-tests=error -R 'Sph(Cel
 
 ## 接入边界
 
-静态构型的核密度与 WCSPH 压力可读取同一格网的查询视图。积分路径从已接受状态推进流体，在新格网上求步末连续性密度变化率与压力加速度，供后续步使用。MPI halo、持久 checkpoint 和其他执行空间待各自接入与验证。[压力算子](wcsph-pressure-serial.md) · [现行多步积分](central-difference-serial.md) · [P1-07 一维固定 CSR](serial.md)
+静态构型的核密度与 WCSPH 压力可读取同一格网的查询视图。积分路径从已接受状态推进流体，在新格网上求步末连续性密度变化率与压力加速度，供后续步使用。MPI halo、持久 checkpoint 和其他执行空间待各自接入与验证。[压力算子](wcsph-pressure-serial.md) · [现行多步积分](central-difference-serial.md)

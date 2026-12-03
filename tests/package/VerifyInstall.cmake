@@ -21,7 +21,7 @@ file(GLOB_RECURSE private_headers "${scratch}/relocated/*.hpp")
 string(CONCAT private_header_pattern
     "/(FieldIssuer|ExternalField|TransportBuilder|TransportReceiver|"
     "EntityCapacity|EntityOrder|Permutation|CsrAdjacency|StructureState|ResourceBudget|SolverErrors|"
-    "fixed_csr/.*|sph_fixture|Density|Density3D|Participant|Participant3D|Geometry3D|ParticleFields3D|NeighborView3D|CellGrid|Pressure3D|Verlet3D|cell_grid_oracle|wcsph_oracle|"
+    "Density3D|Participant|Participant3D|Geometry3D|ParticleFields3D|NeighborView3D|CellGrid|Pressure3D|Verlet3D|cell_grid_oracle|wcsph_oracle|"
     "AdamiWallPressure3D|TaitEos|SphBoundary|WcsphParticipant3D|WcsphStep3D|Continuity3D|PrescribedMovingWall3D|PrescribedMotion|"
     "(methods|participants)/(reference|sph)/.*)[.]hpp$")
 list(FILTER private_headers INCLUDE REGEX "${private_header_pattern}")
@@ -30,7 +30,7 @@ if(private_headers)
 endif()
 file(GLOB_RECURSE private_artifacts "${scratch}/relocated/*")
 list(FILTER private_artifacts INCLUDE REGEX
-    "/(lib)?nexora_(methods_sph|participants_sph|sph_fixed_csr_(fixture|tests)|sph_tests|sph_benchmark|sph_tank_trajectory|lepton|prescribed_motion|solver_errors|solver_error_tests)([.][^/]*)?$|/(Lepton|lepton/.*)[.]h$")
+    "/(lib)?nexora_(methods_sph|participants_sph|sph_tests|sph_tank_trajectory|lepton|prescribed_motion|solver_errors|solver_error_tests)([.][^/]*)?$|/(Lepton|lepton/.*)[.]h$")
 if(private_artifacts)
     message(FATAL_ERROR "Internal build artifacts leaked into the installation: ${private_artifacts}")
 endif()

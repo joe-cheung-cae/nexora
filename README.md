@@ -47,7 +47,6 @@ See the [contribution guide](CONTRIBUTING.md#api-documentation) for validation.
 - [Architecture and roadmap](docs/architecture/overview.md)
 - [Three-dimensional WCSPH contracts](docs/architecture/sph-3d-refactor-plan.md#现行单求解器契约)
 - [Three-dimensional WCSPH Serial validation](validation/sph/central-difference-serial.md)
-- [One-dimensional fixed-CSR SPH fixture](validation/sph/serial.md)
 
 ## Contributing
 
