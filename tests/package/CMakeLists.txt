@@ -1,9 +1,19 @@
 if(NOT CMAKE_CROSSCOMPILING)
+    set(expected_default_space Serial)
+    set(install_test_timeout 120)
+    if("OPENMP" IN_LIST nexora_kokkos_devices)
+        set(expected_default_space OpenMP)
+    elseif("CUDA" IN_LIST nexora_kokkos_devices)
+        set(expected_default_space Cuda)
+        # Each CUDA toolchain rejection configures a fresh source and consumer build.
+        set(install_test_timeout 300)
+    endif()
     add_test(NAME nexora_cli_case_suite COMMAND "${CMAKE_COMMAND}"
         "-Dcli=$<TARGET_FILE:nexora>"
         "-Doracle=$<TARGET_FILE:nexora_reference_cli_oracle>"
         "-Dfixture_dir=${PROJECT_SOURCE_DIR}/cases/reference"
         "-Dscratch=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/cli-suite"
+        "-Dexpected_default_space=${expected_default_space}"
         "-Dexpected_precision=$<IF:$<BOOL:${NEXORA_ENABLE_DOUBLE_PRECISION}>,double,float>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/RunCliSuite.cmake")
     set_tests_properties(nexora_cli_case_suite PROPERTIES LABELS "cli;reference" TIMEOUT 60)
@@ -50,7 +60,8 @@ if(NOT CMAKE_CROSSCOMPILING)
         "-Dcli_executable_name=nexora${CMAKE_EXECUTABLE_SUFFIX}"
         "-Dcli_executable_suffix=${CMAKE_EXECUTABLE_SUFFIX}"
         "-Dcli_install_bindir=${CMAKE_INSTALL_BINDIR}"
+        "-Dexpected_default_space=${expected_default_space}"
         "-Dexpected_precision=$<IF:$<BOOL:${NEXORA_ENABLE_DOUBLE_PRECISION}>,double,float>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/VerifyInstall.cmake")
-    set_tests_properties(nexora_install_consumer PROPERTIES LABELS package TIMEOUT 120)
+    set_tests_properties(nexora_install_consumer PROPERTIES LABELS package TIMEOUT "${install_test_timeout}")
 endif()

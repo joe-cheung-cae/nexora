@@ -31,25 +31,28 @@ struct WallPhase3D {
 using WallPhases3D = Kokkos::View<const WallPhase3D*, Kokkos::HostSpace>;
 
 /// Owns the fluid read leases and storage reservations transferred to history on commit.
-struct FluidTimeLevel3D {
+template <class Space>
+struct BasicFluidTimeLevel3D {
     detail::ResourceBudget::Ticket density_storage,  ///< Reservation for the density array.
         velocity_storage,                            ///< Reservation for the velocity array.
         acceleration_storage,  ///< Reservation for the pressure acceleration array.
         rate_storage;          ///< Reservation for the continuity derivative array.
     /// Density read lease in owned-fluid row order.
-    std::optional<ReadField<Values::const_type>> density;
-    std::optional<ReadField<Velocity3D::const_type>> velocity,  ///< Velocity read lease.
+    std::optional<ReadField<typename BasicValues<Space>::const_type>> density;
+    std::optional<ReadField<typename BasicVelocity3D<Space>::const_type>>
+        velocity,      ///< Velocity read lease.
         acceleration;  ///< Pressure acceleration read lease in the same owned-fluid order.
 };
 
 /// One preceding accepted time level. Its row map follows stable IDs across grid reordering.
-struct IntegrationHistory3D : FluidTimeLevel3D {
+template <class Space>
+struct BasicIntegrationHistory3D : BasicFluidTimeLevel3D<Space> {
     /// Continuity derivative d(rho)/dt in this time level's owned-fluid order.
-    DensityRate3D::const_type density_rate;
+    typename BasicDensityRate3D<Space>::const_type density_rate;
     /// Reservation for the optional preceding-row permutation.
     detail::ResourceBudget::Ticket row_storage;
     /// Current owned row -> same ID at the preceding level. Empty means identity.
-    Geometry3D::Indices previous_row;
+    typename BasicGeometry3D<Space>::Indices previous_row;
     /// Requested double duration connecting this level to the next. Zero means no history.
     double step_duration{};
     /// Consecutive centered advances since startup or the last AB2 resynchronization.
@@ -63,23 +66,24 @@ struct IntegrationHistory3D : FluidTimeLevel3D {
  * moves the former FluidTimeLevel3D into history without changing the accepted arrays.
  * Destruction releases leases, View ownership and shared reservations together.
  */
-struct WcsphState3D : FluidTimeLevel3D {
+template <class Space>
+struct BasicWcsphState3D : BasicFluidTimeLevel3D<Space> {
     /// Continuity derivative d(rho)/dt in this time level's owned-fluid order.
-    DensityRate3D::const_type density_rate;
+    typename BasicDensityRate3D<Space>::const_type density_rate;
     detail::ResourceBudget::Ticket phase_storage,  ///< Reservation for moving group clocks.
         pressure_storage;                          ///< Reservation for gauge pressure.
     /// Accepted endpoint times. All moving groups participate in the same publication.
     WallPhases3D wall_phases;
     /// Source geometry retained independently of the cached grid.
-    Geometry3D geometry;
+    BasicGeometry3D<Space> geometry;
     /// Physical time and accepted/topology/geometry/layout versions for the fields.
     FieldStamp stamp;
     /// Upper bound on the next requested duration in seconds. Zero at a finite endpoint.
     double maximum_step{};
     /// Gauge-pressure read lease owned only by the current state.
-    std::optional<ReadField<Values::const_type>> pressure;
+    std::optional<ReadField<typename BasicValues<Space>::const_type>> pressure;
     /// Preceding fluid level plus row maps and the last time-integration decision.
-    IntegrationHistory3D history;
+    BasicIntegrationHistory3D<Space> history;
 };
 
 /// Output allocation groups requested synchronously by the stepper.
@@ -89,35 +93,55 @@ enum class FieldGroup3D {
     velocity   ///< Fluid velocity only.
 };
 /// Writable candidate Views valid only inside a FieldWrite3D callback. Other groups are empty.
-struct StepOutputs3D {
-    Values density,  ///< Density output supplied with the density group.
-        pressure;    ///< Gauge pressure output supplied with the pressure group.
+template <class Space>
+struct BasicStepOutputs3D {
+    BasicValues<Space> density,  ///< Density output supplied with the density group.
+        pressure;                ///< Gauge pressure output supplied with the pressure group.
     /// Pressure-only acceleration supplied with the pressure group.
-    Acceleration3D acceleration;
+    BasicAcceleration3D<Space> acceleration;
     /// Velocity output supplied with the velocity group.
-    Velocity3D velocity;
+    BasicVelocity3D<Space> velocity;
 };
 /// Synchronous writer. Failure prevents installation of the group's read leases.
-using FieldWrite3D = std::function<Status(const StepOutputs3D&)>;
+template <class Space>
+using BasicFieldWrite3D = std::function<Status(const BasicStepOutputs3D<Space>&)>;
 /// Participant-owned allocator and lease handoff receiving a group, writer and optional eviction
 /// callback. The binder reserves storage, acquires overwrite leases, runs the writer, releases
 /// write access and retains read leases in the candidate. It may call evict_unused
 /// once before retrying a failed reservation. Writable Views are valid within the writer call.
-using BindFields3D = std::function<Status(FieldGroup3D, const FieldWrite3D&,
-                                          const std::function<bool()>& evict_unused)>;
+template <class Space>
+using BasicBindFields3D = std::function<Status(FieldGroup3D, const BasicFieldWrite3D<Space>&,
+                                               const std::function<bool()>& evict_unused)>;
 
-/** @brief Serial WCSPH trial evaluator borrowing execution and budget from its participant.
+using WcsphState3D = BasicWcsphState3D<Kokkos::HostSpace>;
+
+/** @brief WCSPH trial evaluator borrowing execution and budget from its participant.
  *
- * Owns captured wall definitions and evictable grid and position workspace. All numerical
- * fields live in Kokkos HostSpace storage. The participant owns the accepted state and
- * handles reentry and publication. Evaluation is synchronous. A failed trial can evict
- * workspace while preserving the accepted geometry, fields and derivatives.
+ * Owns captured wall definitions and evictable grid and position workspace. Fluid fields and
+ * geometry live in the execution space's memory space. Wall clocks and callbacks live on the host.
+ * The participant owns the accepted state and handles reentry and publication. Evaluation is
+ * synchronous. A failed trial can evict workspace while preserving the accepted geometry, fields
+ * and derivatives.
  */
+template <class ExecSpace>
 class WcsphStep3D {
+    using Space = typename ExecSpace::memory_space;
+    using ParticleFields3D = BasicParticleFields3D<Space>;
+    using Geometry3D = BasicGeometry3D<Space>;
+    using CellGrid = BasicCellGrid<Space>;
+    using Velocity3D = BasicVelocity3D<Space>;
+    using WcsphState3D = BasicWcsphState3D<Space>;
+    using BindFields3D = BasicBindFields3D<Space>;
+    using StepOutputs3D = BasicStepOutputs3D<Space>;
+    using Values = BasicValues<Space>;
+    using DensityRate3D = BasicDensityRate3D<Space>;
+    using Acceleration3D = BasicAcceleration3D<Space>;
+    using StageVelocityReady3D = BasicStageVelocityReady3D<Space>;
+
    public:
     /// Borrow a live execution instance and budget. Both must outlive this stepper.
-    WcsphStep3D(const Kokkos::Serial& exec, const detail::ResourceBudget& budget,
-                std::size_t max_cells, WcsphVerletParameters parameters);
+    WcsphStep3D(const ExecSpace& exec, const detail::ResourceBudget& budget, std::size_t max_cells,
+                WcsphVerletParameters parameters);
     /** @brief Capture fluid/walls and evaluate the complete initial endpoint.
      * @param fluid All-owned fluid input geometry.
      * @param velocity Initial velocity in fluid input order.
@@ -128,8 +152,9 @@ class WcsphStep3D {
      * @return Success or input, unsupported-ownership, numerical, resource or execution failure.
      * @note The owner discards this stepper on failure, including partially captured groups.
      */
-    Status initialize_state(const ParticleFields3D& fluid, const Velocity3D::const_type& velocity,
-                            const Values::const_type& density,
+    Status initialize_state(const sph::ParticleFields3D& fluid,
+                            const sph::Velocity3D::const_type& velocity,
+                            const sph::Values::const_type& density,
                             const std::vector<SphBoundary::WallGroupInput3D>& initial_walls,
                             WcsphState3D& candidate, const BindFields3D& bind);
     /** @brief Build a complete endpoint without mutating the current accepted state.
@@ -157,7 +182,8 @@ class WcsphStep3D {
     /// Internal validation access to workspace and phase state.
     friend struct WcsphTestAccess;
     /// Owner coordinates the final nonthrowing publication and wall readback.
-    friend class WcsphParticipant3D;
+    template <class>
+    friend class BasicWcsphParticipant3D;
     /// Shared byte reservation retained with its allocation.
     using Ticket = detail::ResourceBudget::Ticket;
     /// Pair reusable Kokkos storage with its admission lifetime.
@@ -177,7 +203,7 @@ class WcsphStep3D {
     Result<Ticket> reserve_storage(std::size_t bytes);
 
     /// Borrowed synchronous execution instance.
-    const Kokkos::Serial& exec_;
+    const ExecSpace& exec_;
     /// Borrowed account. State and workspace allocations carry its shared tickets.
     const detail::ResourceBudget& budget_;
     /// Dense-cell capacity enforced for initial, updated and rebuilt grids.
@@ -244,7 +270,7 @@ class WcsphStep3D {
     real advance_density_and_velocity(const WcsphState3D&, double duration, WcsphState3D&,
                                       const BindFields3D&);
     /// Build a grid-slot -> owned-fluid-row map. Ghost entries are deliberately uninitialized.
-    Buffer<Geometry3D::Indices::non_const_type> fluid_rows_by_slot(const CellGrid&);
+    Buffer<typename Geometry3D::Indices::non_const_type> fluid_rows_by_slot(const CellGrid&);
     /// Compute endpoint continuity using fluid velocity and lazily sampled wall velocity.
     void evaluate_density_rate(WcsphState3D&, const CellGrid&, const WallMotions&);
     /// Bind endpoint gauge pressure and pressure acceleration using Adami wall sources.

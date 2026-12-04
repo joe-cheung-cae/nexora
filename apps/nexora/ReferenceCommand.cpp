@@ -23,7 +23,6 @@ namespace nexora::cli {
 namespace {
 
 void print_plan(const ReferenceCase& input) {
-    static_assert(std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::Serial>);
     static_assert(std::is_same_v<reference::Values::array_layout, Kokkos::LayoutRight>);
     static_assert(std::is_same_v<reference::Values::memory_space, Kokkos::HostSpace>);
     static_assert(reference::Values::rank() == 1);

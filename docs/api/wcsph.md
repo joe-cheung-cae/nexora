@@ -2,7 +2,7 @@
 
 @tableofcontents
 
-The single-process Kokkos Serial solver advances a three-dimensional fluid with
+The single-process Kokkos WCSPH solver advances a three-dimensional fluid with
 a fixed smoothing length, a Tait equation of state, constant gravity and
 optional fixed or prescribed moving walls. The solver and its C++ assembly
 interfaces belong to the build tree. The installed
@@ -11,9 +11,9 @@ contracts govern the synchronous lifecycle.
 
 @section sph_particle_storage Particle storage and neighbor traversal
 
-[ParticleFields3D](@ref nexora::sph::ParticleFields3D) carries aligned views of
+[ParticleFields3D](@ref nexora::sph::BasicParticleFields3D) carries aligned views of
 positions, masses, stable IDs and ownership flags. Supply the
-[participant](@ref nexora::sph::WcsphParticipant3D) with all-owned fluid input
+[participant](@ref nexora::sph::BasicWcsphParticipant3D) with all-owned fluid input
 and initial velocity and density in that input order. Wall groups supply their
 reference particles separately. The initial grid admits a single source set in
 which every fluid and wall particle has a unique ID. Keep the inputs and all
@@ -21,18 +21,18 @@ solver-owned views within the Kokkos runtime lifetime.
 
 | Index | Meaning and mapping |
 | --- | --- |
-| Input row | Index into the geometric fields retained by [Geometry3D](@ref nexora::sph::Geometry3D) and used to rebuild the grid. |
-| Sorted source slot | Index into the [CellGrid fields](@ref nexora::sph::CellGrid::fields), including both fluid and wall particles. Use [sorted_to_input](@ref nexora::sph::CellGrid::sorted_to_input) or [input_to_sorted](@ref nexora::sph::CellGrid::input_to_sorted) to translate. |
-| Owned row | Index into the stage's fluid density, rate, velocity, pressure and acceleration arrays. Map to the matching [source slot](@ref nexora::sph::CellGrid::owned_slots) or [geometry input row](@ref nexora::sph::Geometry3D::owned_row_to_input). |
+| Input row | Index into the geometric fields retained by [Geometry3D](@ref nexora::sph::BasicGeometry3D) and used to rebuild the grid. |
+| Sorted source slot | Index into the [CellGrid fields](@ref nexora::sph::BasicCellGrid::fields), including both fluid and wall particles. Use [sorted_to_input](@ref nexora::sph::BasicCellGrid::sorted_to_input) or [input_to_sorted](@ref nexora::sph::BasicCellGrid::input_to_sorted) to translate. |
+| Owned row | Index into the stage's fluid density, rate, velocity, pressure and acceleration arrays. Map to the matching [source slot](@ref nexora::sph::BasicCellGrid::owned_slots) or [geometry input row](@ref nexora::sph::BasicGeometry3D::owned_row_to_input). |
 
-[CellGrid](@ref nexora::sph::CellGrid) uses nonperiodic cells of width `2h`,
+[CellGrid](@ref nexora::sph::BasicCellGrid) uses nonperiodic cells of width `2h`,
 where `h` is the configured smoothing length. A cell occupies the sorted slot
 interval `[cell_begin[c], cell_begin[c + 1])`. Its immutable
-[NeighborView3D](@ref nexora::sph::NeighborView3D) walks nearby cells in sorted
+[NeighborView3D](@ref nexora::sph::BasicNeighborView3D) walks nearby cells in sorted
 order, excludes the center slot and reports candidates within the squared
 support cutoff. Density summation adds the self term explicitly. Gradient
 operators skip `q = 0` and `q >= 2` using the computed `q = r/h`.
-[update_positions](@ref nexora::sph::CellGrid::update_positions) takes coordinates
+[update_positions](@ref nexora::sph::BasicCellGrid::update_positions) takes coordinates
 in the old sorted order and can reuse cell intervals when the old assignment
 still holds. Use stable IDs to follow particles across a change in row order.
 
@@ -52,7 +52,7 @@ operator documents its output order and storage requirements.
 - [evaluate_density_rate_3d](@ref nexora::sph::evaluate_density_rate_3d) computes
   the sum of `m_j (v_i - v_j) dot grad_i W_ij`. Fixed walls contribute zero
   velocity. Moving wall velocity is evaluated on demand in sorted slots and
-  reused within the Serial stage.
+  prepared once per contributing slot before the fluid rows read it.
 - [TaitEos](@ref nexora::sph::TaitEos) maps fluid density `rho` to gauge pressure
   `p = B ((rho / rho0)^gamma - 1)` with `B = rho0 c0^2 / gamma`. Its inverse
   recovers wall density from a valid wall pressure.
@@ -70,9 +70,9 @@ operator documents its output order and storage requirements.
 
 @section sph_step_publication Time integration and publication
 
-[initialize](@ref nexora::sph::WcsphParticipant3D::initialize) assembles the
+[initialize](@ref nexora::sph::BasicWcsphParticipant3D::initialize) assembles the
 initial geometry and evaluates the continuity and pressure derivatives before
-publishing the first [WcsphState3D](@ref nexora::sph::WcsphState3D).
+publishing the first [WcsphState3D](@ref nexora::sph::BasicWcsphState3D).
 [ParticipantIF::step](@ref nexora::ParticipantIF::step) admits a finite positive
 request within the current constraint and checks the rounded absolute endpoint.
 The interval must start at the accepted time. The solver uses the requested
@@ -83,7 +83,7 @@ time in `double`.
    [drifts](@ref nexora::sph::central_difference_step::drift_positions) fluid
    positions with `x_next = x + dt * (v + 0.5 * dt * (a_p + g))` from the
    accepted fields. It updates the grid using the trial positions.
-2. [IntegrationHistory3D](@ref nexora::sph::IntegrationHistory3D) maps rows at
+2. [IntegrationHistory3D](@ref nexora::sph::BasicIntegrationHistory3D) maps rows at
    adjacent time levels by stable ID. The [velocity](@ref nexora::sph::central_difference_step::advance_velocity)
    and [density](@ref nexora::sph::central_difference_step::advance_density)
    writers produce values in the new owned order from accepted derivatives.
@@ -109,13 +109,13 @@ Trial outputs may have been partly written and are discarded. Direct callers
 can retry a failed step from the accepted state with an admissible duration.
 [Simulation](@ref nexora::Simulation) stops on the first failed step and
 retains its last accepted clock. Inspect accepted fluid rows by value with
-[visit_committed_rows](@ref nexora::sph::WcsphParticipant3D::visit_committed_rows)
+[visit_committed_rows](@ref nexora::sph::BasicWcsphParticipant3D::visit_committed_rows)
 and wall particles by stable ID with
-[read_committed_wall](@ref nexora::sph::WcsphParticipant3D::read_committed_wall).
-[release_workspace](@ref nexora::sph::WcsphParticipant3D::release_workspace)
+[read_committed_wall](@ref nexora::sph::BasicWcsphParticipant3D::read_committed_wall).
+[release_workspace](@ref nexora::sph::BasicWcsphParticipant3D::release_workspace)
 evicts reusable position storage and the derived grid cache. The next trial
 can rebuild from the accepted geometry. Close the participant with
-[finalize](@ref nexora::sph::WcsphParticipant3D::finalize) while Kokkos is active.
+[finalize](@ref nexora::sph::BasicWcsphParticipant3D::finalize) while Kokkos is active.
 
 @section sph_prescribed_walls Prescribed wall motion
 
@@ -154,4 +154,4 @@ and synchronize its initial physical time and requested durations with SPH.
    the prepared endpoint and retain the accepted motion for a possible retry.
 
 The repository's `docs/theory/wcsph.pdf` derives the numerical schemes.
-`validation/sph/` records the executed Serial cases and their measured errors.
+`validation/sph/` records per-profile validation and measured errors.

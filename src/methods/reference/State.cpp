@@ -167,9 +167,8 @@ Status State::evaluate(const Kokkos::Serial& exec, real factor, const ConstValue
     if (!relaxation(exec, factor, x, q, next_x, next_q))
         return {StatusCode::numerical_failure, "reference step produced nonfinite values"};
     // Unsigned modular arithmetic is intentional in this history fixture.
-    Kokkos::parallel_for(
-        "reference.history", Kokkos::RangePolicy<Kokkos::Serial>(exec, 0, 1),
-        KOKKOS_LAMBDA(const int) { history(0) = 33 * history(0) + sequence; });
+    Kokkos::parallel_for("reference.history", Kokkos::RangePolicy<Kokkos::Serial>(exec, 0, 1),
+                         [=](const int) { history(0) = 33 * history(0) + sequence; });
     exec.fence("reference candidate ready");
     return {};
 }

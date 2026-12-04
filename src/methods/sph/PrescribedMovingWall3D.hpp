@@ -51,8 +51,8 @@ class SampledWallMotion3D {
     /// Evaluate velocity at the reference point, returning an empty optional for a nonfinite
     /// result.
     /// @pre Supplied motion was prepared for WallMotionUse3D::full.
-    /// @note The Serial caller may reuse this sample across particles. This call caches
-    /// the finite check for pure translation and can mutate the sample.
+    /// @note The host preparation pass serializes this call across contributing wall slots.
+    /// The shared sample checks pure translation once per contributing group and can mutate.
     std::optional<std::array<real, 3>> velocity(const std::array<real, 3>& reference);
     /// Evaluate translational, tangential and centripetal acceleration at the reference point.
     /// The consuming operator checks the acceleration when it needs it.

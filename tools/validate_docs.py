@@ -17,7 +17,7 @@ from validate_serial import COMMON_OPTIONS, PACKAGE_DIR, ROOT, executable, now, 
 
 INHERITANCE = {
     "nexora::ParticipantIF": (
-        "nexora::reference::Participant", "nexora::sph::WcsphParticipant3D",
+        "nexora::reference::Participant", "nexora::sph::BasicWcsphParticipant3D",
     ),
     "nexora::sph::SphBoundary::SolidWallBoundary3D": (
         "nexora::sph::SphBoundary::FixedWall3D",
@@ -26,7 +26,7 @@ INHERITANCE = {
 }
 PRIVATE_ATTRIBUTES = {
     "budget_": "detail::ResourceBudget",
-    "step_": "std::optional<WcsphStep3D>",
+    "step_": "std::optional<WcsphStep3D<ExecSpace>>",
     "accepted_": "std::unique_ptr<WcsphState3D>",
 }
 
@@ -122,6 +122,8 @@ class Page(HTMLParser):
         asset = {"script": "src", "link": "href", "img": "src",
                  "iframe": "src", "embed": "src", "object": "data"}.get(tag)
         if asset and attributes.get(asset):
+            if tag == "iframe" and attributes[asset] == "javascript:void(0)":
+                return  # Empty local search frame in Doxygen 1.9.1.
             url = urlsplit(attributes[asset])
             require(not url.scheme and not url.netloc and not url.path.startswith("/"),
                     f"{self.path}: expected a relative offline asset, found {attributes[asset]!r}")
@@ -174,11 +176,19 @@ def svg_node_label(node):
     return "".join(parts)
 
 
+def diagram_type(name):
+    arguments = {
+        "nexora::sph::BasicWcsphParticipant3D": "<ExecSpace>",
+        "nexora::sph::BasicParticleFields3D": "<Kokkos::HostSpace>",
+    }
+    return name + arguments.get(name, "")
+
+
 def check_svg_graph(page, source, origin, relations, *, overview=False, fields=None, edge_labels=None):
     svg = read_svg(page, source)
     groups = list(svg.iter(f"{SVG}g"))
     graph = next((group for group in groups if "graph" in group.get("class", "").split()), None)
-    require(graph is not None and graph.findtext(f"{SVG}title") == origin,
+    require(graph is not None and "".join(graph.findtext(f"{SVG}title", "").split()) == diagram_type(origin),
             f"{source}: unexpected graph title for {origin}")
     rendered_nodes = [group for group in groups if "node" in group.get("class", "").split()]
     if overview:
@@ -186,7 +196,8 @@ def check_svg_graph(page, source, origin, relations, *, overview=False, fields=N
                 f"{source}: overview shows UML member rows")
     nodes = {}
     for name, target in [(origin, None), *relations.items()]:
-        label = name.rsplit("::", 1)[-1]
+        label = diagram_type(name)
+        labels = {label, label.removeprefix(name.rpartition("::")[0] + "::")}
         if target:
             node = next((group for group in rendered_nodes
                          if any((link.get("href") or link.get(XLINK_HREF)) in {target, f"./{target}"}
@@ -194,9 +205,9 @@ def check_svg_graph(page, source, origin, relations, *, overview=False, fields=N
             require(node is not None and (page.path.parent / target).is_file(),
                     f"{source}: {name} has no usable link to {target}")
         else:
-            node = next((group for group in rendered_nodes if svg_node_label(group).rsplit("::", 1)[-1] == label),
+            node = next((group for group in rendered_nodes if "".join(svg_node_label(group).split()) in labels),
                         None)
-        require(node is not None and svg_node_label(node).rsplit("::", 1)[-1] == label,
+        require(node is not None and "".join(svg_node_label(node).split()) in labels,
                 f"{source}: missing rendered node label {name}")
         nodes[name] = node
     origin_title = nodes[origin].findtext(f"{SVG}title")
@@ -349,10 +360,16 @@ def check_docs(build, precision):
 def check_collaboration(page, definition, compounds, origin, usage, *, bases=(), fields=None):
     origin_id = compounds[origin]
     expected = {member: compounds[name] for member, name in usage.items()}
-    members = {item.findtext("name"): item.find("type/ref").get("refid")
-               for item in definition.findall("sectiondef/memberdef")
-               if item.get("kind") == "variable" and item.find("type/ref") is not None}
-    require(expected.items() <= members.items(), f"{page.path}: missing collaboration members in XML")
+    for member, target in expected.items():
+        ref = definition.find(f"sectiondef/memberdef[@kind='variable'][name='{member}']/type/ref")
+        require(ref is not None, f"{page.path}: missing collaboration member {member}")
+        if ref.get("kindref") == "member":
+            refid = ref.get("refid")
+            owner = refid.rsplit("_1", 1)[0]
+            xml = ET.parse(page.path.parent.parent / "xml" / f"{owner}.xml")
+            ref = xml.find(f".//memberdef[@kind='typedef'][@id='{refid}']/type/ref")
+        require(ref is not None and ref.get("refid") == target,
+                f"{page.path}: wrong collaboration type for {member}")
     nodes = {item.find("link").get("refid"): item for item in definition.findall("collaborationgraph/node")
              if item.find("link") is not None}
     root = nodes.get(origin_id)
@@ -428,7 +445,7 @@ def check_internal_docs(build):
             pages[name] = Page(docs / "html" / f"{refid}.html")
 
     inheritance_images = {}
-    wcsph = "nexora::sph::WcsphParticipant3D"
+    wcsph = "nexora::sph::BasicWcsphParticipant3D"
     wcsph_fields = {wcsph: ("-", "max_cells_", "std::size_t")}
     for base, derived in INHERITANCE.items():
         base_page = pages[base]
@@ -503,7 +520,7 @@ def check_internal_docs(build):
                                                 time_state: ("+", "accepted_time", "double")}),
         wcsph: check_collaboration(wcsph_page, definitions[wcsph], compounds, wcsph,
                                    {"budget_": "nexora::detail::ResourceBudget",
-                                    "initial_": "nexora::sph::ParticleFields3D"},
+                                    "initial_": "nexora::sph::BasicParticleFields3D"},
                                    bases=(participant,), fields=wcsph_fields),
     }
     leaf = Page(docs / "html" / f"{compounds[time_state]}.html")

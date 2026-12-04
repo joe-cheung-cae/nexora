@@ -10,3 +10,9 @@ CMakeUserPresets.json
 compile_commands.json
 __pycache__/
 .DS_Store
+
+# WCSPH LaTeX build artifacts
+/docs/theory/wcsph.aux
+/docs/theory/wcsph.log
+/docs/theory/wcsph.out
+/docs/theory/wcsph.synctex.gz

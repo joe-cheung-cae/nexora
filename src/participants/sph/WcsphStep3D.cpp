@@ -10,7 +10,8 @@
 
 namespace nexora::sph {
 namespace {
-using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
+template <class ExecSpace>
+using Policy = Kokkos::RangePolicy<ExecSpace, Kokkos::IndexType<std::size_t>>;
 using Budget = detail::ResourceBudget;
 using Ticket = Budget::Ticket;
 using namespace SphBoundary;
@@ -19,8 +20,8 @@ using solver::require;
 constexpr auto allocation_message = "cannot allocate WCSPH step storage";
 constexpr auto execution_message = "WCSPH step operation failed";
 
-template <class V>
-V allocate(const Kokkos::Serial& exec, const char* label, std::size_t n) {
+template <class V, class ExecSpace>
+V allocate(const ExecSpace& exec, const char* label, std::size_t n) {
     return V(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, std::string(label)), n);
 }
 
@@ -29,7 +30,8 @@ bool valid_extent(std::size_t n, const V&... fields) {
     return ((fields.extent(0) == n && (!n || fields.data())) && ...);
 }
 
-void stamp_geometry(WcsphState3D& state) {
+template <class Space>
+void stamp_geometry(BasicWcsphState3D<Space>& state) {
     state.stamp.topology = state.geometry.topology;
     state.stamp.geometry = state.geometry.geometry;
     state.stamp.layout = state.geometry.layout;
@@ -42,8 +44,8 @@ struct InitialInput {
     ParticleFields3D fields;
 };
 
-template <class CaptureWalls>
-InitialInput capture_input(const Kokkos::Serial& exec, const Budget& budget,
+template <class ExecSpace, class CaptureWalls>
+InitialInput capture_input(const ExecSpace& exec, const Budget& budget,
                            const ParticleFields3D& fluid, std::size_t nw,
                            const CaptureWalls& capture_walls) {
     const auto nf = fluid.ids.extent(0);
@@ -56,31 +58,70 @@ InitialInput capture_input(const Kokkos::Serial& exec, const Budget& budget,
         exec, "sph.geometry.input_ids", n);
     auto ghost = allocate<decltype(ParticleFields3D::ghost)::non_const_type>(
         exec, "sph.geometry.input_ghost", n);
-    Kokkos::parallel_for("sph.geometry.capture_fluid", Policy(exec, 0, nf), [&](std::size_t i) {
-        ghost(i) = 0;
-        ids(i) = fluid.ids(i);
-        mass(i) = fluid.mass(i);
-        for (int k = 0; k < 3; ++k) position(i, k) = fluid.position(i, k);
-    });
+    Kokkos::parallel_for("sph.geometry.capture_fluid", Policy<ExecSpace>(exec, 0, nf),
+                         [&](std::size_t i) {
+                             ghost(i) = 0;
+                             ids(i) = fluid.ids(i);
+                             mass(i) = fluid.mass(i);
+                             for (int k = 0; k < 3; ++k) position(i, k) = fluid.position(i, k);
+                         });
     if (nw)
         capture_walls(position, mass, ids, ghost);
     exec.fence("sph.geometry.initial_inputs_ready");
     return {std::move(ticket), {position, mass, ids, ghost}};
 }
 
+template <class ExecSpace>
+auto host_execution(const ExecSpace& exec) {
+    if constexpr (std::is_same_v<typename ExecSpace::memory_space, Kokkos::HostSpace>)
+        return exec;
+    else
+        return Kokkos::DefaultHostExecutionSpace{};
+}
+
+template <class ExecSpace, class Flags, class Source, class Output>
+void copy_wall_positions(const ExecSpace& exec, const Flags& ghost, const Source& position,
+                         const Output& output) {
+    Kokkos::parallel_for(
+        "sph.wall.copy_positions", Policy<ExecSpace>(exec, 0, ghost.extent(0)),
+        KOKKOS_LAMBDA(std::size_t slot) {
+            if (ghost(slot))
+                for (int k = 0; k < 3; ++k) output(slot, k) = position(slot, k);
+        });
+    exec.fence("sph.wall.positions_ready");
+}
+
+template <class ExecSpace, class Indices, class Source, class Output>
+void gather_rows(const ExecSpace& exec, const char* label, const Indices& map, const Source& values,
+                 const Output& output) {
+    Kokkos::parallel_for(
+        label, Policy<ExecSpace>(exec, 0, map.extent(0)),
+        KOKKOS_LAMBDA(std::size_t row) { output(row) = values(map(row)); });
+}
+
+template <class ExecSpace, class Indices, class Output>
+void map_fluid_rows(const ExecSpace& exec, const Indices& owned, const Output& rows) {
+    Kokkos::parallel_for(
+        "sph.continuity.map_fluid_rows", Policy<ExecSpace>(exec, 0, owned.extent(0)),
+        KOKKOS_LAMBDA(std::size_t row) { rows(owned(row)) = static_cast<LocalIndex>(row); });
+}
+
 }  // namespace
 
-WcsphStep3D::WcsphStep3D(const Kokkos::Serial& exec, const Budget& budget, std::size_t max_cells,
-                         WcsphVerletParameters parameters)
+template <class ExecSpace>
+WcsphStep3D<ExecSpace>::WcsphStep3D(const ExecSpace& exec, const Budget& budget,
+                                    std::size_t max_cells, WcsphVerletParameters parameters)
     : exec_(exec), budget_(budget), max_cells_(max_cells), parameters_(parameters) {}
 
-bool WcsphStep3D::release_position_buffer() noexcept {
+template <class ExecSpace>
+bool WcsphStep3D<ExecSpace>::release_position_buffer() noexcept {
     const bool released = trial_positions_.has_value();
     trial_positions_.reset();
     return released;
 }
 
-Result<WcsphStep3D::Ticket> WcsphStep3D::reserve_storage(std::size_t bytes) {
+template <class ExecSpace>
+Result<Ticket> WcsphStep3D<ExecSpace>::reserve_storage(std::size_t bytes) {
     auto reservation = budget_.reserve(bytes);
     if (!reservation.ok() && reservation.status().code() == StatusCode::resource_exhausted &&
         release_position_buffer())
@@ -88,16 +129,19 @@ Result<WcsphStep3D::Ticket> WcsphStep3D::reserve_storage(std::size_t bytes) {
     return reservation;
 }
 
-const SolidWallBoundary3D& WcsphStep3D::WallGroup::source() const {
+template <class ExecSpace>
+const SolidWallBoundary3D& WcsphStep3D<ExecSpace>::WallGroup::source() const {
     return std::visit([](const auto& group) -> const SolidWallBoundary3D& { return group; },
                       boundary);
 }
 
-const PrescribedMovingWall3D* WcsphStep3D::WallGroup::moving() const {
+template <class ExecSpace>
+const PrescribedMovingWall3D* WcsphStep3D<ExecSpace>::WallGroup::moving() const {
     return std::get_if<PrescribedMovingWall3D>(&boundary);
 }
 
-void WcsphStep3D::capture_groups(const std::vector<WallGroupInput3D>& inputs) {
+template <class ExecSpace>
+void WcsphStep3D<ExecSpace>::capture_groups(const std::vector<WallGroupInput3D>& inputs) {
     if (inputs.empty())
         return;
     const auto groups = require(detail::checked_array_bytes(inputs.size(), sizeof(WallGroup)));
@@ -120,7 +164,7 @@ void WcsphStep3D::capture_groups(const std::vector<WallGroupInput3D>& inputs) {
                         [&](const auto& g) { return g.id == input.id; }))
             solver::raise(Status{StatusCode::invalid_argument, "duplicate WCSPH wall group ID"});
         auto particles = require(SolidWallBoundary3D::capture_for_grid(
-            exec_, input.particles, input.trajectory.has_value()));
+            host_execution(exec_), input.particles, input.trajectory.has_value()));
         if (input.trajectory) {
             walls_.push_back({input.id, moving_groups_++,
                               PrescribedMovingWall3D(std::move(particles), *input.trajectory)});
@@ -130,24 +174,27 @@ void WcsphStep3D::capture_groups(const std::vector<WallGroupInput3D>& inputs) {
     }
 }
 
-WallPhases3D::non_const_type WcsphStep3D::phase_storage(WcsphState3D& state) {
+template <class ExecSpace>
+WallPhases3D::non_const_type WcsphStep3D<ExecSpace>::phase_storage(WcsphState3D& state) {
     if (!moving_groups_)
         return {};
     const auto bytes = require(detail::checked_array_bytes(moving_groups_, sizeof(WallPhase3D)));
     state.phase_storage = require(reserve_storage(bytes));
-    return allocate<WallPhases3D::non_const_type>(exec_, "sph.wall.group_phases", moving_groups_);
+    return allocate<WallPhases3D::non_const_type>(host_execution(exec_), "sph.wall.group_phases",
+                                                  moving_groups_);
 }
 
-WcsphStep3D::WallMotions WcsphStep3D::sample_wall_motion(const WcsphState3D& candidate,
-                                                         WallMotionUse3D use) {
+template <class ExecSpace>
+WcsphStep3D<ExecSpace>::WallMotions WcsphStep3D<ExecSpace>::sample_wall_motion(
+    const WcsphState3D& candidate, WallMotionUse3D use) {
     WallMotions motions;
     if (!moving_groups_)
         return motions;
     const auto bytes =
         require(detail::checked_array_bytes(moving_groups_, sizeof(SampledWallMotion3D)));
     motions.ticket = require(reserve_storage(bytes));
-    motions.values = decltype(motions.values)(Kokkos::view_alloc(exec_, "sph.wall.stage_motions"),
-                                              moving_groups_);
+    motions.values = decltype(motions.values)(
+        Kokkos::view_alloc(host_execution(exec_), "sph.wall.stage_motions"), moving_groups_);
     for (const auto& group : walls_) {
         const auto* moving = group.moving();
         if (!moving || !moving->particles().extent(0))
@@ -159,7 +206,9 @@ WcsphStep3D::WallMotions WcsphStep3D::sample_wall_motion(const WcsphState3D& can
     return motions;
 }
 
-void WcsphStep3D::set_next_step(WcsphState3D& candidate, real largest_speed_squared) const {
+template <class ExecSpace>
+void WcsphStep3D<ExecSpace>::set_next_step(WcsphState3D& candidate,
+                                           real largest_speed_squared) const {
     candidate.maximum_step = require(
         central_difference_step::acoustic_step(largest_speed_squared, parameters_.eos.sound_speed,
                                                parameters_.cfl, parameters_.smoothing_length));
@@ -168,8 +217,9 @@ void WcsphStep3D::set_next_step(WcsphState3D& candidate, real largest_speed_squa
             std::min(candidate.maximum_step, candidate.wall_phases(g).maximum_step);
 }
 
-std::optional<WcsphStep3D::MovingWallParticle> WcsphStep3D::moving_wall_particle(
-    std::uint64_t particle_id) const {
+template <class ExecSpace>
+std::optional<typename WcsphStep3D<ExecSpace>::MovingWallParticle>
+WcsphStep3D<ExecSpace>::moving_wall_particle(std::uint64_t particle_id) const {
     for (const auto& group : walls_) {
         if (const auto* moving = group.moving()) {
             if (const auto* particle = moving->find(particle_id))
@@ -179,45 +229,58 @@ std::optional<WcsphStep3D::MovingWallParticle> WcsphStep3D::moving_wall_particle
     return std::nullopt;
 }
 
-void WcsphStep3D::write_wall_positions(const ParticleFields3D& fields, const WallMotions& motions,
-                                       const Velocity3D& output) const {
+template <class ExecSpace>
+void WcsphStep3D<ExecSpace>::write_wall_positions(const ParticleFields3D& fields,
+                                                  const WallMotions& motions,
+                                                  const Velocity3D& output) const {
     if (!wall_count_)
         return;
     if (!moving_groups_) {
-        Kokkos::parallel_for("sph.wall.fixed_stage", Policy(exec_, 0, fields.ids.extent(0)),
-                             [&](std::size_t slot) {
-                                 if (fields.ghost(slot))
-                                     for (int k = 0; k < 3; ++k)
-                                         output(slot, k) = fields.position(slot, k);
-                             });
+        copy_wall_positions(exec_, fields.ghost, fields.position, output);
         return;
     }
-    // Only drift needs all moving wall slots. Continuity samples their velocity on demand.
-    // update_positions checks every drifted coordinate before converting it to an index.
-    Kokkos::parallel_for(
-        "sph.wall.drift_position", Policy(exec_, 0, fields.ids.extent(0)), [&](std::size_t slot) {
-            if (!fields.ghost(slot))
-                return;
-            if (const auto particle = moving_wall_particle(fields.ids(slot))) {
-                const auto position =
-                    motions.values(particle->phase_index).position(particle->reference_position);
-                for (int k = 0; k < 3; ++k) output(slot, k) = position[k];
-            } else {
-                for (int k = 0; k < 3; ++k) output(slot, k) = fields.position(slot, k);
-            }
-        });
+    const auto ids = require(stage_copy<Kokkos::HostSpace>(exec_, fields.ids, budget_));
+    const auto ghost = require(stage_copy<Kokkos::HostSpace>(exec_, fields.ghost, budget_));
+    const auto positions = require(stage_copy<Kokkos::HostSpace>(exec_, fields.position, budget_));
+    auto host = host_execution(exec_);
+    const auto sample = [&](const auto& destination) {
+        Kokkos::parallel_for(
+            "sph.wall.drift_position", Policy<decltype(host)>(host, 0, ids.view.extent(0)),
+            [&](std::size_t slot) {
+                if (!ghost.view(slot))
+                    return;
+                if (const auto particle = moving_wall_particle(ids.view(slot))) {
+                    const auto position = motions.values(particle->phase_index)
+                                              .position(particle->reference_position);
+                    for (int k = 0; k < 3; ++k) destination(slot, k) = position[k];
+                } else {
+                    for (int k = 0; k < 3; ++k) destination(slot, k) = positions.view(slot, k);
+                }
+            });
+    };
+    if constexpr (std::is_same_v<Space, Kokkos::HostSpace>) {
+        sample(output);
+    } else {
+        sample(positions.view);
+        const auto device = require(stage_copy<Space>(exec_, positions.view, budget_));
+        copy_wall_positions(exec_, fields.ghost, device.view, output);
+    }
 }
 
-double WcsphStep3D::committed_wall_phase(std::uint64_t particle_id,
-                                         const WallPhases3D& phases) const {
+template <class ExecSpace>
+double WcsphStep3D<ExecSpace>::committed_wall_phase(std::uint64_t particle_id,
+                                                    const WallPhases3D& phases) const {
     if (const auto particle = moving_wall_particle(particle_id))
         return particle->boundary.unwrapped_phase(phases(particle->phase_index).time);
     return 0;  // A committed ghost outside the moving groups belongs to a fixed wall.
 }
 
-void WcsphStep3D::evaluate_pressure_acceleration(WcsphState3D& state, const CellGrid& grid,
-                                                 const BindFields3D& bind,
-                                                 const WallMotions& motions, bool initial_density) {
+template <class ExecSpace>
+void WcsphStep3D<ExecSpace>::evaluate_pressure_acceleration(WcsphState3D& state,
+                                                            const CellGrid& grid,
+                                                            const BindFields3D& bind,
+                                                            const WallMotions& motions,
+                                                            bool initial_density) {
     const auto& q = grid.neighbors();
     const auto& sources = q.fields();
     const auto n = sources.ids.extent(0), rows = q.owned_slots().extent(0);
@@ -225,17 +288,21 @@ void WcsphStep3D::evaluate_pressure_acceleration(WcsphState3D& state, const Cell
     const auto write = [&](const StepOutputs3D& out) -> Status {
         Ticket scratch;
         if (rows) {
-            const auto stride = step_pressure_workspace_bytes_per_source(n != rows);
+            const auto stride = step_pressure_workspace_bytes_per_source<ExecSpace>(n != rows);
             const auto bytes = n * stride;
             auto reserved = reserve_storage(bytes);
             if (!reserved.ok())
                 return reserved.status();
             scratch = std::move(reserved).value();
         }
+        const auto ids = require(stage_copy<Kokkos::HostSpace>(
+            exec_, moving_groups_ && rows ? sources.ids : decltype(sources.ids){}, budget_));
         const auto acceleration_at = [&](LocalIndex slot) {
-            if (const auto particle = moving_wall_particle(sources.ids(slot)))
-                return motions.values(particle->phase_index)
-                    .acceleration(particle->reference_position);
+            if (ids.view.extent(0)) {
+                if (const auto particle = moving_wall_particle(ids.view(slot)))
+                    return motions.values(particle->phase_index)
+                        .acceleration(particle->reference_position);
+            }
             return std::array<real, 3>{};
         };
         const TaitEos eos(parameters_.eos);
@@ -246,11 +313,13 @@ void WcsphStep3D::evaluate_pressure_acceleration(WcsphState3D& state, const Cell
     require(bind(FieldGroup3D::pressure, write, trim));
 }
 
-Status WcsphStep3D::initialize_state(const ParticleFields3D& fluid,
-                                     const Velocity3D::const_type& velocity,
-                                     const Values::const_type& density,
-                                     const std::vector<WallGroupInput3D>& initial_walls,
-                                     WcsphState3D& candidate, const BindFields3D& bind) try {
+template <class ExecSpace>
+Status WcsphStep3D<ExecSpace>::initialize_state(const sph::ParticleFields3D& fluid,
+                                                const sph::Velocity3D::const_type& velocity,
+                                                const sph::Values::const_type& density,
+                                                const std::vector<WallGroupInput3D>& initial_walls,
+                                                WcsphState3D& candidate,
+                                                const BindFields3D& bind) try {
     require(parameters_.validate());
     const auto nf = fluid.position.extent(0);
     if (!valid_extent(nf, fluid.position, fluid.ids, fluid.mass, fluid.ghost, velocity, density))
@@ -265,9 +334,10 @@ Status WcsphStep3D::initialize_state(const ParticleFields3D& fluid,
     admit_sources(nf);
     for (const auto& group : initial_walls) admit_sources(group.particles.ids.extent(0));
     wall_count_ = std::numeric_limits<LocalIndex>::max() - remaining - nf;
+    auto host = host_execution(exec_);
     std::size_t ghosts{};
     Kokkos::parallel_reduce(
-        "sph.wall.validate_ownership", Policy(exec_, 0, nf),
+        "sph.wall.validate_ownership", Policy<decltype(host)>(host, 0, nf),
         [&](std::size_t i, std::size_t& count) { count += fluid.ghost(i) != 0; }, ghosts);
     if (ghosts)
         solver::raise(Status{StatusCode::unsupported, "WCSPH requires all-owned fluid input"});
@@ -296,15 +366,15 @@ Status WcsphStep3D::initialize_state(const ParticleFields3D& fluid,
             };
             if (group.moving()) {
                 // Grid assembly validates the sampled coordinates before publication.
-                Kokkos::parallel_for("sph.geometry.capture_moving_walls", Policy(exec_, 0, count),
-                                     [&](std::size_t w) {
+                Kokkos::parallel_for("sph.geometry.capture_moving_walls",
+                                     Policy<decltype(host)>(host, 0, count), [&](std::size_t w) {
                                          write(w, samples.values(group.phase_index)
                                                       .position(particles(w).reference_position));
                                      });
             } else {
                 // The initial grid validates fixed coordinates and masses.
                 Kokkos::parallel_for(
-                    "sph.geometry.capture_fixed_walls", Policy(exec_, 0, count),
+                    "sph.geometry.capture_fixed_walls", Policy<decltype(host)>(host, 0, count),
                     [&](std::size_t w) { write(w, particles(w).reference_position); });
             }
             offset += count;
@@ -313,22 +383,31 @@ Status WcsphStep3D::initialize_state(const ParticleFields3D& fluid,
     {
         std::optional<InitialInput> captured;
         if (wall_count_)
-            captured.emplace(capture_input(exec_, budget_, fluid, wall_count_, capture_walls));
+            captured.emplace(capture_input(host, budget_, fluid, wall_count_, capture_walls));
         const auto admit = [&](CellGrid::StorageGroup, std::size_t bytes) {
             return budget_.reserve(bytes);
         };
-        auto grid =
-            require(CellGrid::build_initial(exec_, captured ? captured->fields : fluid, nf,
-                                            max_cells_, admit, parameters_.smoothing_length));
+        const auto& input = captured ? captured->fields : fluid;
+        const auto pos = require(stage_copy<Space>(exec_, input.position, budget_));
+        const auto mass = require(stage_copy<Space>(exec_, input.mass, budget_));
+        const auto ids = require(stage_copy<Space>(exec_, input.ids, budget_));
+        const auto ghost = require(stage_copy<Space>(exec_, input.ghost, budget_));
+        const ParticleFields3D staged{pos.view, mass.view, ids.view, ghost.view};
+        auto grid = require(CellGrid::build_initial(exec_, staged, nf, max_cells_, admit,
+                                                    parameters_.smoothing_length));
         auto& geometry = candidate.geometry;
         if (grid.input_is_sorted()) {
             geometry.particle_storage = grid.field_storage();
             geometry.input = grid.fields();
-        } else {
+        } else if constexpr (std::is_same_v<Space, Kokkos::HostSpace>) {
             if (!captured)
-                captured.emplace(capture_input(exec_, budget_, fluid, 0, capture_walls));
+                captured.emplace(capture_input(host, budget_, fluid, 0, capture_walls));
             geometry.particle_storage.fill(captured->ticket);
             geometry.input = captured->fields;
+        } else {
+            geometry.particle_storage = {pos.storage, mass.storage, ids.storage};
+            geometry.ghost_storage = ghost.storage;
+            geometry.input = staged;
         }
         require(establish_owned_rows(exec_, geometry, grid.owned_slots(), grid.sorted_to_input(),
                                      [&](std::size_t bytes) { return budget_.reserve(bytes); }));
@@ -336,19 +415,22 @@ Status WcsphStep3D::initialize_state(const ParticleFields3D& fluid,
     }
     stamp_geometry(candidate);
     const auto& map = candidate.geometry.owned_row_to_input;
-    const auto rows = Policy(exec_, 0, map.extent(0));
+
     require(bind(FieldGroup3D::density,
                  [&](const StepOutputs3D& out) -> Status {
-                     Kokkos::parallel_for("sph.continuity.initial_density", rows,
-                                          [&](std::size_t r) { out.density(r) = density(map(r)); });
+                     const auto input = require(stage_copy<Space>(exec_, density, budget_));
+                     gather_rows(exec_, "sph.continuity.initial_density", map, input.view,
+                                 out.density);
+                     exec_.fence("sph.continuity.initial_density_ready");
                      return {};
                  },
                  {}));
     real largest_speed_squared{};
     require(bind(FieldGroup3D::velocity,
                  [&](const StepOutputs3D& out) -> Status {
+                     const auto input = require(stage_copy<Space>(exec_, velocity, budget_));
                      const auto speed = central_difference_step::capture_velocity(
-                         exec_, map, velocity, out.velocity);
+                         exec_, map, input.view, out.velocity);
                      if (speed.ok())
                          largest_speed_squared = speed.value();
                      return speed.status();
@@ -363,9 +445,9 @@ NEXORA_SOLVER_CATCH(allocation_message, execution_message,
                     solver::StepContext{candidate.stamp.accepted_version.value(),
                                         candidate.stamp.time.physical_time})
 
-WcsphStep3D::WallMotions WcsphStep3D::advance_wall_motion(const WcsphState3D& current,
-                                                          double duration,
-                                                          WcsphState3D& candidate) {
+template <class ExecSpace>
+WcsphStep3D<ExecSpace>::WallMotions WcsphStep3D<ExecSpace>::advance_wall_motion(
+    const WcsphState3D& current, double duration, WcsphState3D& candidate) {
     const auto phases = phase_storage(candidate);
     for (const auto& group : walls_) {
         if (const auto* moving = group.moving()) {
@@ -382,8 +464,10 @@ WcsphStep3D::WallMotions WcsphStep3D::advance_wall_motion(const WcsphState3D& cu
                               has_fluid ? WallMotionUse3D::full : WallMotionUse3D::position);
 }
 
-std::unique_ptr<CellGrid> WcsphStep3D::advance_positions_and_update_neighbors(
-    const WcsphState3D& current, real dt, const WallMotions& wall_motion, WcsphState3D& candidate) {
+template <class ExecSpace>
+auto WcsphStep3D<ExecSpace>::advance_positions_and_update_neighbors(
+    const WcsphState3D& current, real dt, const WallMotions& wall_motion,
+    WcsphState3D& candidate) -> std::unique_ptr<CellGrid> {
     const auto admit_grid = [&](CellGrid::StorageGroup, std::size_t bytes) {
         return reserve_storage(bytes);
     };
@@ -400,12 +484,14 @@ std::unique_ptr<CellGrid> WcsphStep3D::advance_positions_and_update_neighbors(
     auto positions = std::exchange(trial_positions_, std::nullopt);
     if (!positions) {
         auto ticket = require(budget_.reserve(count * 3 * sizeof(real)));
-        positions.emplace(std::move(ticket),
-                          allocate<Velocity3D>(exec_, "sph.central_difference.position", count));
+        positions = Buffer<Velocity3D>{
+            std::move(ticket),
+            allocate<Velocity3D>(exec_, "sph.central_difference.position", count)};
     }
     central_difference_step::drift_positions(exec_, old_grid, current.velocity->view(),
                                              current.acceleration->view(), dt, positions->values,
                                              parameters_.gravity);
+    exec_.fence("sph.central_difference.drift_ready");
     write_wall_positions(sources, wall_motion, positions->values);
     auto updated = old_grid.update_positions(exec_, positions->values, max_cells_, admit_grid);
     if (updated.status().code() == StatusCode::invalid_argument)
@@ -449,21 +535,21 @@ std::unique_ptr<CellGrid> WcsphStep3D::advance_positions_and_update_neighbors(
         } else {
             const auto previous_rows = fluid_rows_by_slot(old_grid);
             history.row_storage = require(reserve_storage(fluid_count * sizeof(LocalIndex)));
-            auto previous_row = allocate<Geometry3D::Indices::non_const_type>(
+            auto previous_row = allocate<typename Geometry3D::Indices::non_const_type>(
                 exec_, "sph.central_difference.previous_row", fluid_count);
-            Kokkos::parallel_for("sph.central_difference.match_history",
-                                 Policy(exec_, 0, fluid_count), [&](std::size_t row) {
-                                     previous_row(row) =
-                                         previous_rows.values(geometry.owned_row_to_input(row));
-                                 });
+            gather_rows(exec_, "sph.central_difference.match_history", geometry.owned_row_to_input,
+                        previous_rows.values, previous_row);
+            exec_.fence("sph.central_difference.history_ready");
             history.previous_row = previous_row;
         }
     }
     return next_grid;
 }
 
-real WcsphStep3D::advance_density_and_velocity(const WcsphState3D& current, double duration,
-                                               WcsphState3D& candidate, const BindFields3D& bind) {
+template <class ExecSpace>
+real WcsphStep3D<ExecSpace>::advance_density_and_velocity(const WcsphState3D& current,
+                                                          double duration, WcsphState3D& candidate,
+                                                          const BindFields3D& bind) {
     using namespace central_difference_step;
     const auto& previous = current.history;
     auto& history = candidate.history;
@@ -487,7 +573,7 @@ real WcsphStep3D::advance_density_and_velocity(const WcsphState3D& current, doub
             return advance_density(
                 exec_, history.previous_row, previous.previous_row, current.density->view(),
                 current.density_rate,
-                previous.density ? previous.density->view() : Values::const_type{},
+                previous.density ? previous.density->view() : typename Values::const_type{},
                 previous.density_rate, weights, out.density);
         },
         trim));
@@ -498,9 +584,9 @@ real WcsphStep3D::advance_density_and_velocity(const WcsphState3D& current, doub
             auto speed = advance_velocity(
                 exec_, history.previous_row, previous.previous_row, current.velocity->view(),
                 current.acceleration->view(),
-                previous.velocity ? previous.velocity->view() : Velocity3D::const_type{},
+                previous.velocity ? previous.velocity->view() : typename Velocity3D::const_type{},
                 previous.acceleration ? previous.acceleration->view()
-                                      : Acceleration3D::const_type{},
+                                      : typename Acceleration3D::const_type{},
                 weights, out.velocity, parameters_.gravity);
             if (speed.ok())
                 largest_speed_squared = speed.value();
@@ -510,21 +596,22 @@ real WcsphStep3D::advance_density_and_velocity(const WcsphState3D& current, doub
     return largest_speed_squared;
 }
 
-WcsphStep3D::Buffer<Geometry3D::Indices::non_const_type> WcsphStep3D::fluid_rows_by_slot(
-    const CellGrid& grid) {
+template <class ExecSpace>
+auto WcsphStep3D<ExecSpace>::fluid_rows_by_slot(const CellGrid& grid)
+    -> Buffer<typename Geometry3D::Indices::non_const_type> {
     const auto count = grid.fields().ids.extent(0);
     auto ticket = require(reserve_storage(count * sizeof(LocalIndex)));
-    auto fluid_row =
-        allocate<Geometry3D::Indices::non_const_type>(exec_, "sph.continuity.fluid_row", count);
+    auto fluid_row = allocate<typename Geometry3D::Indices::non_const_type>(
+        exec_, "sph.continuity.fluid_row", count);
     const auto& owned = grid.owned_slots();
-    Kokkos::parallel_for(
-        "sph.continuity.map_fluid_rows", Policy(exec_, 0, owned.extent(0)),
-        [&](std::size_t row) { fluid_row(owned(row)) = static_cast<LocalIndex>(row); });
+    map_fluid_rows(exec_, owned, fluid_row);
+    exec_.fence("sph.continuity.fluid_row_map_ready");
     return {std::move(ticket), std::move(fluid_row)};
 }
 
-void WcsphStep3D::evaluate_density_rate(WcsphState3D& state, const CellGrid& grid,
-                                        const WallMotions& wall_motion) {
+template <class ExecSpace>
+void WcsphStep3D<ExecSpace>::evaluate_density_rate(WcsphState3D& state, const CellGrid& grid,
+                                                   const WallMotions& wall_motion) {
     const auto rows = grid.owned_slots().extent(0);
     state.rate_storage = require(reserve_storage(rows * sizeof(real)));
     auto rate = allocate<DensityRate3D>(exec_, "sph.continuity.density_rate", rows);
@@ -532,15 +619,17 @@ void WcsphStep3D::evaluate_density_rate(WcsphState3D& state, const CellGrid& gri
         const auto fluid_row = fluid_rows_by_slot(grid);
         if (moving_groups_) {
             const auto count = grid.fields().ids.extent(0);
-            const auto ticket =
-                require(reserve_storage(count * (3 * sizeof(real) + sizeof(std::uint8_t))));
-            const auto velocity =
-                allocate<Velocity3D>(exec_, "sph.continuity.wall_velocity", count);
+            const auto ticket = require(
+                reserve_storage(count * density_rate_wall_workspace_bytes_per_source<ExecSpace>()));
+            const auto velocity = allocate<sph::Velocity3D>(host_execution(exec_),
+                                                            "sph.continuity.wall_velocity", count);
             const auto ready =
                 allocate<StageVelocityReady3D>(exec_, "sph.continuity.wall_velocity_ready", count);
+            const auto ids =
+                require(stage_copy<Kokkos::HostSpace>(exec_, grid.fields().ids, budget_));
             const auto write_wall_velocity = [&](LocalIndex slot) {
                 std::array<real, 3> wall_velocity{};
-                if (const auto particle = moving_wall_particle(grid.fields().ids(slot))) {
+                if (const auto particle = moving_wall_particle(ids.view(slot))) {
                     const auto sampled = wall_motion.values(particle->phase_index)
                                              .velocity(particle->reference_position);
                     if (!sampled)
@@ -564,8 +653,9 @@ void WcsphStep3D::evaluate_density_rate(WcsphState3D& state, const CellGrid& gri
     state.density_rate = rate;
 }
 
-Status WcsphStep3D::try_step(const TimeInterval& interval, const WcsphState3D& current,
-                             WcsphState3D& candidate, const BindFields3D& bind) {
+template <class ExecSpace>
+Status WcsphStep3D<ExecSpace>::try_step(const TimeInterval& interval, const WcsphState3D& current,
+                                        WcsphState3D& candidate, const BindFields3D& bind) {
     const double duration = interval.duration();
     const real dt = static_cast<real>(duration);
     if (!(dt > 0))
@@ -597,8 +687,18 @@ Status WcsphStep3D::try_step(const TimeInterval& interval, const WcsphState3D& c
     return status;
 }
 
-void WcsphStep3D::release_workspace() noexcept {
+template <class ExecSpace>
+void WcsphStep3D<ExecSpace>::release_workspace() noexcept {
     release_position_buffer();
     committed_grid_.reset();
 }
+template class WcsphStep3D<Kokkos::DefaultHostExecutionSpace>;
+#ifdef KOKKOS_ENABLE_OPENMP
+template class WcsphStep3D<Kokkos::Serial>;
+#endif
+
+#ifdef KOKKOS_ENABLE_CUDA
+template class WcsphStep3D<Kokkos::Cuda>;
+#endif
+
 }  // namespace nexora::sph

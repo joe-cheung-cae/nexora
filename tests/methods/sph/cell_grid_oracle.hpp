@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <methods/sph/Density3D.hpp>
 #include <methods/sph/neighbors/CellGrid.hpp>
@@ -27,6 +28,21 @@ struct Particle {
     std::uint64_t id;
     std::uint8_t ghost;
 };
+
+inline long double density_relative_tolerance(std::size_t neighbor_count) {
+    return 32 * static_cast<long double>(neighbor_count + 1) * std::numeric_limits<real>::epsilon();
+}
+
+inline constexpr real analytic_density_smoothing_length = .5;
+
+inline std::vector<Particle> analytic_density_input() {
+    return {{{.5, 0, 0}, 1, 11, 0}, {{0, 0, 0}, 1, 7, 0}};
+}
+
+inline long double analytic_density_expected() {
+    return 10 / std::acos(-1.0L);
+}
+
 struct Fields {
     Position position;
     Array<real> mass;
@@ -55,9 +71,12 @@ T checked(Result<T> result) {
     return std::move(result).value();
 }
 
-inline sph::Values density_values(const Kokkos::Serial& exec, const sph::NeighborView3D& grid) {
-    sph::Values values(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "test.density"),
-                       grid.owned_slots().extent(0));
+template <class ExecSpace>
+sph::BasicValues<typename ExecSpace::memory_space> density_values(
+    const ExecSpace& exec, const sph::BasicNeighborView3D<typename ExecSpace::memory_space>& grid) {
+    sph::BasicValues<typename ExecSpace::memory_space> values(
+        Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "test.density"),
+        grid.owned_slots().extent(0));
     if (auto status = sph::evaluate_density_3d(exec, grid, values); !status.ok())
         throw std::runtime_error(status.message());
     return values;

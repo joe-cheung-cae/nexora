@@ -10,8 +10,10 @@
 
 namespace nexora::sph {
 
-/// Writable scalar HostSpace field, with one value per row of the producing operator.
-using Values = Kokkos::View<real*, Kokkos::HostSpace>;
+/// Writable scalar field, with one value per row of the producing operator.
+template <class MemorySpace>
+using BasicValues = Kokkos::View<real*, MemorySpace>;
+using Values = BasicValues<Kokkos::HostSpace>;
 
 /// @brief Store a trial density only when it is positive and finite.
 /// @param value Candidate density in the configured real precision.
@@ -52,17 +54,33 @@ KOKKOS_INLINE_FUNCTION real m4_negative_radial_derivative_over_q_inside_support_
 /// @param slot Center in sorted source order, owned or ghost.
 /// @return Density in kg/m^3, including the self mass at q = 0 and neighbors in traversal order.
 /// The caller checks representability.
-real density_at_slot_3d(const NeighborView3D& grid, LocalIndex slot);
+template <class MemorySpace>
+KOKKOS_INLINE_FUNCTION real density_at_slot_3d(const NeighborTraversal3D<MemorySpace>& grid,
+                                               LocalIndex slot) {
+    const auto& mass = grid.fields().mass;
+    const real h = grid.smoothing_length();
+    real sum = mass(slot) * std::numbers::inv_pi_v<real>;
+    grid.for_each_neighbor_of_slot(slot, [&](LocalIndex neighbor, real distance_squared) {
+        sum += mass(neighbor) * m4_weight_3d(Kokkos::sqrt(distance_squared) / h);
+    });
+    return sum / (h * h * h);
+}
+
+inline real density_at_slot_3d(const NeighborView3D& grid, LocalIndex slot) {
+    return density_at_slot_3d(grid.device(), slot);
+}
 
 /// @brief Evaluate the mass-summation density on every owned row.
-/// @param exec Serial execution instance.
+/// @param exec Execution instance with access to both the grid and output memory.
 /// @param grid Geometry supplying both owned and ghost source masses.
 /// @param[out] output Disjoint trial field in the order of NeighborView3D::owned_slots().
 /// @return Success for finite sums, `invalid_argument` for a row-count mismatch, or
 /// `numerical_failure` for a nonfinite sum. Allocation and execution exceptions map to
 /// resource and execution failure statuses. Discard the trial on failure because some rows
 /// may already hold finite results.
-Status evaluate_density_3d(const Kokkos::Serial& exec, const NeighborView3D& grid,
-                           const Values& output);
+template <class ExecSpace>
+Status evaluate_density_3d(const ExecSpace& exec,
+                           const BasicNeighborView3D<typename ExecSpace::memory_space>& grid,
+                           const BasicValues<typename ExecSpace::memory_space>& output);
 
 }  // namespace nexora::sph

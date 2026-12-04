@@ -99,7 +99,7 @@ Result<std::unique_ptr<Participant>> Participant::prepare_case(Config config,
     if (!next.ok())
         return next.status();
     participant->initial_sizes_ = sizes;
-    return participant;
+    return Result<std::unique_ptr<Participant>>{std::move(participant)};
 }
 TimeConstraint Participant::time_constraint() const {
     return constraint_;

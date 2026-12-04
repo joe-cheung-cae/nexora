@@ -7,19 +7,19 @@
 #include <type_traits>
 #include <utility>
 
-inline int verify_native_views(std::ostream& errors) {
-    using ExecutionSpace = Kokkos::DefaultExecutionSpace;
+template <class ExecutionSpace>
+int verify_native_views(const ExecutionSpace& execution_space, std::ostream& errors) {
     using Values = Kokkos::View<int*, ExecutionSpace>;
     using RealValues = Kokkos::View<nexora::real*, ExecutionSpace>;
     using Components = Kokkos::View<int* [3], Kokkos::LayoutRight, ExecutionSpace>;
     using Matrices = Kokkos::View<int* [2][2], Kokkos::LayoutRight, ExecutionSpace>;
     static_assert(Components::rank() == 2 && Matrices::rank() == 3);
-    static_assert(!std::is_assignable_v<decltype(std::declval<Values::const_type>()(0)), int>);
+    static_assert(
+        !std::is_assignable_v<decltype(std::declval<typename Values::const_type>()(0)), int>);
     constexpr int count = 32;
-    const ExecutionSpace execution_space;
-    Values::const_type values;
-    Components::const_type components;
-    Matrices::const_type matrices;
+    typename Values::const_type values;
+    typename Components::const_type components;
+    typename Matrices::const_type matrices;
     {
         const Values source_values("nexora_values", count);
         const Components source_components("nexora_components", count);
@@ -56,12 +56,14 @@ inline int verify_native_views(std::ostream& errors) {
     const auto host_components = Kokkos::create_mirror(components);
     const auto host_matrices = Kokkos::create_mirror(matrices);
     const auto column = Kokkos::subview(components, Kokkos::ALL, 1);
-    const auto host_column = Kokkos::create_mirror(column);
+    const Values packed_column(Kokkos::view_alloc(execution_space, "nexora_column"), count);
+    Kokkos::deep_copy(execution_space, packed_column, column);
+    const auto host_column = Kokkos::create_mirror(packed_column);
     const auto host_real_values = Kokkos::create_mirror(real_values);
     Kokkos::deep_copy(execution_space, host_values, values);
     Kokkos::deep_copy(execution_space, host_components, components);
     Kokkos::deep_copy(execution_space, host_matrices, matrices);
-    Kokkos::deep_copy(execution_space, host_column, column);
+    Kokkos::deep_copy(execution_space, host_column, packed_column);
     Kokkos::deep_copy(execution_space, host_real_values, real_values);
     execution_space.fence("nexora host results ready");
     int mismatches = 0;
@@ -106,4 +108,15 @@ inline int verify_native_views(std::ostream& errors) {
               << "; real=" << (std::is_same_v<nexora::real, double> ? "double" : "float")
               << ", final real value " << host_real_values(count - 1) << '\n';
     return 0;
+}
+
+inline int verify_native_views(std::ostream& errors) {
+    int failures = verify_native_views(Kokkos::Serial{}, errors);
+#ifdef KOKKOS_ENABLE_OPENMP
+    failures += verify_native_views(Kokkos::OpenMP{}, errors);
+#endif
+#ifdef KOKKOS_ENABLE_CUDA
+    failures += verify_native_views(Kokkos::Cuda{}, errors);
+#endif
+    return failures;
 }

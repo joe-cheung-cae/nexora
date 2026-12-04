@@ -121,7 +121,7 @@ struct TransportBuilder {
                 components);
             using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
             Kokkos::parallel_for(
-                "transport.pack", Policy(exec, 0, entities), KOKKOS_LAMBDA(const std::size_t i) {
+                "transport.pack", Policy(exec, 0, entities), [=](const std::size_t i) {
                     packed_ids(i) = source_ids(i);
                     if constexpr (ValueView::rank() == 1) {
                         packed_values(i, 0) = source(i);
@@ -135,7 +135,8 @@ struct TransportBuilder {
 
             std::optional<typename Snapshot::SourceGrants> grants;
             if (lifetime == SourceLifetime::until_complete)
-                grants.emplace(std::move(values.lease_), std::move(ids.lease_));
+                grants = typename Snapshot::SourceGrants{std::move(values.lease_),
+                                                         std::move(ids.lease_)};
             return Snapshot(std::move(values.descriptor_), values.stamp(), purpose,
                             {std::move(retention), std::move(grants), packed_ids, packed_values});
         } catch (const std::bad_alloc&) {

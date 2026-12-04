@@ -154,3 +154,62 @@ jobs:
         with:
           name: ${{ matrix.toolchain.name }}-${{ matrix.config }}-validation
           path: ${{ env.NEXORA_RUN }}/logs
+
+  openmp:
+    name: Linux GCC OpenMP / Release
+    runs-on: ubuntu-24.04
+    env:
+      OMP_NUM_THREADS: 4
+      OMP_PROC_BIND: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify the locked OpenMP dependencies
+        id: dependencies
+        run: |
+          key=$(python tools/validate_serial.py --openmp --cc gcc-13 --cxx g++-13 --config Release cache-key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: |
+            ${{ runner.temp }}/nexora-openmp/kokkos
+            ${{ runner.temp }}/nexora-openmp/kokkos-serial
+            ${{ runner.temp }}/nexora-openmp/gtest
+          key: cpu-package-pair-${{ steps.dependencies.outputs.key }}-${{ hashFiles('tools/validate_serial.py') }}
+      - name: Provision the locked OpenMP and GoogleTest dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          deps="$RUNNER_TEMP/nexora-openmp"
+          python tools/validate_serial.py --openmp --cc gcc-13 --cxx g++-13 --config Release provision \
+            --archive "$deps/kokkos-5.2.2.tar.gz" --download --prefix "$deps/kokkos" \
+            --gtest-prefix "$deps/gtest" --logs "$deps/logs"
+          python tools/validate_serial.py --cc gcc-13 --cxx g++-13 --config Release provision \
+            --archive "$deps/kokkos-5.2.2.tar.gz" --prefix "$deps/kokkos-serial" \
+            --gtest-prefix "$deps/gtest" --logs "$deps/logs/serial"
+      - name: Verify both precisions without network access
+        run: |
+          deps="$RUNNER_TEMP/nexora-openmp"
+          sudo --non-interactive /usr/bin/unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
+            /usr/bin/env "PATH=$PATH" "OMP_NUM_THREADS=$OMP_NUM_THREADS" "OMP_PROC_BIND=$OMP_PROC_BIND" \
+            "NEXORA_TEST_OTHER_KOKKOS_DIR=$deps/kokkos-serial/lib/cmake/Kokkos" \
+            "$(command -v python)" tools/validate_serial.py --openmp --cc gcc-13 --cxx g++-13 --config Release verify \
+            --prefix "$deps/kokkos" --gtest-prefix "$deps/gtest" --work-dir "$deps/build" --logs "$deps/logs" \
+            --precisions float double --require-network-blocked
+      - name: Verify the relocated Serial package against both real Kokkos profiles
+        run: |
+          deps="$RUNNER_TEMP/nexora-openmp"
+          sudo --non-interactive /usr/bin/unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
+            /usr/bin/env "PATH=$PATH" "deps=$deps" "CC=gcc-13" "CXX=g++-13" \
+            "NEXORA_TEST_OTHER_KOKKOS_DIR=$deps/kokkos/lib/cmake/Kokkos" bash -eu <<'SH'
+          cmake -S . -B "$deps/serial-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DKokkos_DIR="$deps/kokkos-serial/lib/cmake/Kokkos" -DGTest_DIR="$deps/gtest/lib/cmake/GTest"
+          cmake --build "$deps/serial-build" --parallel 2 --target nexora nexora_reference_cli_oracle
+          ctest --test-dir "$deps/serial-build" -R '^nexora_install_consumer$' --verbose \
+            --no-tests=error --output-log "$deps/logs/serial-package.log"
+          SH
+      - name: Retain OpenMP validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Linux-GCC-OpenMP-Release-validation
+          path: ${{ runner.temp }}/nexora-openmp/logs

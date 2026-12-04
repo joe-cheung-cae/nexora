@@ -11,6 +11,50 @@
 
 namespace nexora::sph {
 
+/// Device-callable Adami average over a completed fluid stencil.
+template <class Space, class RowMap, class Density, class Pressure>
+KOKKOS_INLINE_FUNCTION real wall_pressure(const NeighborTraversal3D<Space>& grid, LocalIndex wall,
+                                          const RowMap& row_of_slot, const Density& density,
+                                          const Pressure& pressure,
+                                          const Kokkos::Array<real, 3>& wall_acceleration,
+                                          const Kokkos::Array<real, 3>& gravity) {
+    real numerator = 0;
+    real weights = 0;
+    const auto fields = grid.fields();
+    const real h = grid.smoothing_length();
+    grid.for_each_neighbor_of_slot(wall, [&](LocalIndex fluid, real d2) {
+        if (fields.ghost(fluid))
+            return;
+        const real weight = m4_weight_3d(Kokkos::sqrt(d2) / h);
+        const auto row = row_of_slot(fluid);
+        real head = 0;
+        for (int axis = 0; axis < 3; ++axis) {
+            const real dx = fields.position(wall, axis) - fields.position(fluid, axis);
+            head += (gravity[axis] - wall_acceleration[axis]) * dx;
+        }
+        numerator += (pressure(row) + density(row) * head) * weight;
+        weights += weight;
+    });
+    return numerator / weights;
+}
+
+/// Validate the inverse density before publishing a wall's pressure-force coefficient.
+template <class Space, class RowMap, class Density, class Pressure>
+KOKKOS_INLINE_FUNCTION bool try_wall_coefficient(const NeighborTraversal3D<Space>& grid,
+                                                 LocalIndex wall, const RowMap& row_of_slot,
+                                                 const Density& density, const Pressure& pressure,
+                                                 const Kokkos::Array<real, 3>& wall_acceleration,
+                                                 const Kokkos::Array<real, 3>& gravity,
+                                                 const TaitEos& eos, real& coefficient) {
+    const real p =
+        wall_pressure(grid, wall, row_of_slot, density, pressure, wall_acceleration, gravity);
+    const real rho = eos.density_from_pressure(p);
+    if (!(rho > 0 && Kokkos::isfinite(rho)))
+        return false;
+    coefficient = p / (rho * rho);
+    return true;
+}
+
 /// @brief Reconstruct the Adami gauge pressure at one wall particle.
 ///
 /// Average `p_f + rho_f * dot(gravity - wall_acceleration, x_wall - x_f)` over fluid

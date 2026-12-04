@@ -83,8 +83,8 @@ FieldStamp trial_stamp() {
 
 TEST(Transport, ExternalValidation) {
     constexpr std::size_t segment_size = 6;
-    auto storage = std::make_shared<real[]>(2 * segment_size);
-    auto* base = storage.get();
+    auto storage = std::make_shared<std::array<real, 2 * segment_size>>();
+    auto* base = storage->data();
     const auto bytes = segment_size * sizeof(real);
     const std::shared_ptr<const void> owner(storage, base);
     using External = ExternalField<real>;
@@ -145,9 +145,10 @@ TEST(Transport, ExternalValidation) {
     auto accepted = trial_stamp();
     accepted.accepted = true;
     accepted.trial = {};
-    auto accepted_storage = std::make_shared<real[]>(3);
-    auto accepted_field = take(External::create(accepted_storage.get(), 3, 1, 3 * sizeof(real),
-                                                accepted_storage, accepted));
+    auto accepted_storage = std::make_shared<std::array<real, 3>>();
+    const std::shared_ptr<const void> accepted_owner(accepted_storage, accepted_storage->data());
+    auto accepted_field = take(External::create(accepted_storage->data(), 3, 1, 3 * sizeof(real),
+                                                accepted_owner, accepted));
     ASSERT_TRUE(accepted_field.read(descriptor, accepted_field.stamp(), spec).ok());
     ASSERT_TRUE(
         accepted_field.write(descriptor, accepted_field.stamp(), spec, FieldAccess::overwrite)
@@ -245,9 +246,9 @@ TEST(Transport, ConsumerCompletion) {
             auto writer = take(
                 values.write(value_descriptor, values.stamp(), value_spec, FieldAccess::overwrite));
             const auto writable = writer.view();
-            Kokkos::parallel_for(
-                "update external values", Kokkos::RangePolicy<Kokkos::Serial>(exec, 0, 3),
-                KOKKOS_LAMBDA(const int index) { writable(index) += real{1}; });
+            Kokkos::parallel_for("update external values",
+                                 Kokkos::RangePolicy<Kokkos::Serial>(exec, 0, 3),
+                                 [=](const int index) { writable(index) += real{1}; });
             exec.fence("external values ready");
             ASSERT_FALSE(values.read(value_descriptor, values.stamp(), value_spec).ok());
         }

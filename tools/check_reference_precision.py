@@ -108,7 +108,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
-        report = run(args.log.read_text(), args.precision)
+        # The numerical records are ASCII; other CTest output can mix Windows code pages and UTF-8.
+        report = run(args.log.read_text(encoding="ascii", errors="replace"), args.precision)
         args.output.write_text(json.dumps(report, indent=2) + "\n")
     except (OSError, ValueError, ArithmeticError, struct.error) as error:
         print(f"reference precision validation failed: {error}", file=sys.stderr)

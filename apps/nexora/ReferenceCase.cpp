@@ -222,7 +222,7 @@ Result<ReferenceCase> load(const std::filesystem::path& path, std::size_t& curre
         result.steps.push_back(requested);
         time = endpoint;
     }
-    return result;
+    return Result<ReferenceCase>{std::move(result)};
 }
 }  // namespace
 

@@ -8,11 +8,12 @@
 
 namespace nexora::build_info {
 
+inline constexpr char kokkos_devices[] = "@nexora_kokkos_devices@";
 inline constexpr char platform[] = "@CMAKE_SYSTEM_NAME@";
 inline constexpr char architecture[] = "@CMAKE_SYSTEM_PROCESSOR@";
 inline constexpr char compiler[] = "@CMAKE_CXX_COMPILER_ID@ @CMAKE_CXX_COMPILER_VERSION@";
 inline constexpr char cmake_version[] = "@CMAKE_VERSION@";
-inline constexpr char cuda_architectures[] = "@CMAKE_CUDA_ARCHITECTURES@";
+inline constexpr char cuda_architectures[] = "@Kokkos_CUDA_ARCHITECTURES@";
 inline constexpr std::string_view reference_validation_evidence = "@NEXORA_REFERENCE_VALIDATION_EVIDENCE@";
 inline constexpr bool reference_validated = reference_validation_evidence != "none";
 

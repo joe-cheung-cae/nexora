@@ -89,7 +89,13 @@ execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${scratch}/consumer
     -C "${config}" --verbose COMMAND_ERROR_IS_FATAL ANY)
 
 # Exercise the RelWithDebInfo import mapping even when CTest runs another configuration.
-foreach(mapping IN ITEMS default variable noconfig)
+# CUDA validates the imported library artifacts. The MSVC mapping fixture uses
+# synthetic library locations and is exercised by both host CPU configurations.
+set(mappings default variable noconfig)
+if(expected_default_space STREQUAL "Cuda")
+    set(mappings)
+endif()
+foreach(mapping IN LISTS mappings)
     set(mapping_args)
     set(mapping_config RELEASE)
     set(expected_location release)
@@ -131,6 +137,7 @@ execute_process(COMMAND "${CMAKE_COMMAND}"
     "-Doracle=${cli_oracle_copy}"
     "-Dfixture_dir=${cli_fixture_copy}"
     "-Dscratch=${scratch}/relocated-cli-suite"
+    "-Dexpected_default_space=${expected_default_space}"
     "-Dexpected_precision=${expected_precision}"
     -P "${scratch}/relocated-cli-suite.cmake"
     COMMAND_ERROR_IS_FATAL ANY)
@@ -139,7 +146,8 @@ function(expect_configure_rejection case source expected_diagnostic)
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${scratch}/negative/${case}"
         ${configure_args} "-DCMAKE_BUILD_TYPE=${config}" ${ARGN}
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
-    string(FIND "${output}\n${error}" "${expected_diagnostic}" diagnostic_position)
+    string(REGEX REPLACE "[ \t\r\n]+" " " diagnostic "${output}\n${error}")
+    string(FIND "${diagnostic}" "${expected_diagnostic}" diagnostic_position)
     if(result STREQUAL "0" OR diagnostic_position EQUAL -1)
         message(FATAL_ERROR "${case} did not reject the configuration as expected.\n${output}\n${error}")
     endif()
@@ -222,8 +230,75 @@ add_library(Kokkos::kokkos INTERFACE IMPORTED)
         ${isolate_kokkos} "-DKokkos_DIR=${mock_dir}")
 endfunction()
 
-expect_incompatible_kokkos(unsupported-kokkos-devices "requires a Serial-only Kokkos package"
-    "set(Kokkos_DEVICES OPENMP SERIAL)")
+if(NOT expected_default_space STREQUAL "Serial")
+    expect_configure_rejection(implicit-candidate-package "${project_source}" "requires an explicit matching Kokkos_DIR"
+        "${source_arg}" "-DCMAKE_PREFIX_PATH=${kokkos_dir}")
+    set(expected_other_devices SERIAL)
+    if(expected_default_space STREQUAL "Cuda")
+        set(expected_devices "CUDA;SERIAL")
+    else()
+        set(expected_devices "OPENMP;SERIAL")
+    endif()
+else()
+    set(expected_other_devices "OPENMP;SERIAL")
+    set(expected_devices SERIAL)
+endif()
+if(DEFINED ENV{NEXORA_TEST_OTHER_KOKKOS_DIR})
+    set(other_dir "$ENV{NEXORA_TEST_OTHER_KOKKOS_DIR}")
+    if(NOT EXISTS "${other_dir}/KokkosConfig.cmake")
+        message(FATAL_ERROR "Missing other installed Kokkos package at '${other_dir}'")
+    endif()
+    expect_configure_rejection(cross-profile "${consumer_copy}"
+        "device set '${expected_devices}', found '${expected_other_devices}'"
+        "${nexora_arg}" "${precision_expectation_arg}" "-DKokkos_DIR=${other_dir}")
+endif()
+if(expected_default_space STREQUAL "Cuda")
+    file(TOUCH_NOCREATE "${consumer_copy}/kokkos.cpp")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=CUDA_ROOT
+        "${CMAKE_COMMAND}" --build "${scratch}/consumer" ${config_args} --target kokkos_consumer
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(result STREQUAL "0" OR NOT "${output}\n${error}" MATCHES "CUDA_ROOT changed since configuration")
+        message(FATAL_ERROR "CUDA consumer did not reject a changed build environment: ${output}\n${error}")
+    endif()
+
+    get_filename_component(cuda_prefix "${kokkos_dir}/../../.." REALPATH)
+    set(fixture "${fixture_root}/cuda")
+    set(fixture_config "${fixture}/lib/cmake/Kokkos")
+    file(MAKE_DIRECTORY "${fixture_config}")
+    file(COPY "${kokkos_dir}/" DESTINATION "${fixture_config}")
+    foreach(dir IN ITEMS bin include)
+        file(CREATE_LINK "${cuda_prefix}/${dir}" "${fixture}/${dir}" SYMBOLIC)
+    endforeach()
+    file(GLOB libraries "${cuda_prefix}/lib/*.a")
+    foreach(library IN LISTS libraries)
+        get_filename_component(name "${library}" NAME)
+        file(CREATE_LINK "${library}" "${fixture}/lib/${name}" SYMBOLIC)
+    endforeach()
+    set(fixture_arg "-DKokkos_DIR=${fixture_config}")
+    expect_source_and_consumer_rejection(cuda-missing-manifest "requires the locked Kokkos installation manifest"
+        "${fixture_arg}")
+    file(READ "${cuda_prefix}/nexora-provision.json" record)
+    string(JSON damaged SET "${record}" wrapper_sha256 [=["incorrect"]=])
+    file(WRITE "${fixture}/nexora-provision.json" "${damaged}")
+    expect_source_and_consumer_rejection(cuda-wrapper-digest "wrapper digest differs"
+        "${fixture_arg}")
+    file(WRITE "${fixture}/nexora-provision.json" "${record}")
+    file(READ "${kokkos_dir}/KokkosConfigCommon.cmake" common)
+    foreach(setting IN ITEMS "Kokkos_CUDA_ARCHITECTURES 80 89" "Kokkos_ENABLE_CUDA_RELOCATABLE_DEVICE_CODE ON"
+            "Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES ON")
+        file(WRITE "${fixture_config}/KokkosConfigCommon.cmake" "${common}\nset(${setting})\n")
+        string(REPLACE " " "-" case "${setting}")
+        expect_source_and_consumer_rejection("${case}" "single-architecture Kokkos CXX/NVIDIA" "${fixture_arg}")
+    endforeach()
+    expect_source_and_consumer_rejection(cuda-override "remove CMAKE_CUDA_ARCHITECTURES"
+        "-DKokkos_DIR=${kokkos_dir}" "-DCMAKE_CUDA_ARCHITECTURES=89")
+    expect_source_and_consumer_rejection(cuda-host-compiler "bin/nvcc_wrapper as CMAKE_CXX_COMPILER"
+        "-DKokkos_DIR=${kokkos_dir}" "-DCMAKE_CXX_COMPILER=$ENV{NVCC_WRAPPER_DEFAULT_COMPILER}")
+    expect_source_and_consumer_rejection(cuda-arch-flag "fixed by the selected Kokkos package"
+        "-DKokkos_DIR=${kokkos_dir}" "-DCMAKE_CXX_FLAGS=-arch=sm_80")
+endif()
+expect_incompatible_kokkos(unsupported-kokkos-devices "Unsupported Kokkos device set"
+    "set(Kokkos_DEVICES HIP SERIAL)")
 expect_incompatible_kokkos(wrong-kokkos-standard "requires Kokkos C++20/CXX"
     "set(Kokkos_CXX_STANDARD 23)")
 expect_incompatible_kokkos(wrong-kokkos-compiler "requires the Kokkos compiler identity/version"

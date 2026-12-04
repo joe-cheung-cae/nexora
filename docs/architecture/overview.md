@@ -1,6 +1,6 @@
 # Nexora 当前架构入口
 
-修订日期 `2026-12-03`。**这是唯一有效的架构入口。Kokkos Serial CPU 已实现参考状态生命周期、P1-04 字段访问与本地传输，以及三维 WCSPH 的密度、压力、中心差分时间积分、恒定重力与 Adami 壁面。完整 Phase 1 仍开放。**
+修订日期 `2026-12-03`。**这是唯一有效的架构入口。** Kokkos Serial 已实现参考状态生命周期、P1-04 字段访问与本地传输。三维 WCSPH 已在 Serial、OpenMP 和 CUDA 上执行建格、壁面计算与完整步进。完整 Phase 1 仍开放。[WCSPH 验收范围](../../validation/sph/backend-portability.md)
 
 ## 1. 决策与文档效力
 
@@ -13,6 +13,7 @@ Nexora 自有数值计算和存储统一使用 Kokkos，包括默认 CPU、可�
 | [ADR-003](../adr/ADR-003-kokkos-only-foundation.md) | 已确定的单一路线及替代关系；实现授权边界 |
 | [Core 与数值数据结构](core-data-structures.md) | core 的值契约、Kokkos 原生数值接口及迁移边界 |
 | [Kokkos 数据与执行设计](kokkos-design.md) | 关键 C++20 声明、字段权限、状态、同步、通信和关闭契约 |
+| [三维 WCSPH 求解器契约](sph-3d-refactor-plan.md) | 流体与壁面、字段生命周期和完整步进。各执行空间的实测范围见[后端验收](../../validation/sph/backend-portability.md)。 |
 | [Phase 1 评审与验收](phase-1-design-review.md) | 可执行任务、前置依赖、CPU/CUDA 与多方法代表性验收、实现审批事项 |
 | [源码迁移与路线图](migration-roadmap.md) | 源码事实、新旧类型和 target 处置、归档 §27/§30 与 M/I 路线重映射 |
 | [后续机械与集成任务](follow-on-task-plan.md) | 历史 MBD/INT 每项处置及候选前置；未立项项需另行设计和批准 |
@@ -52,7 +53,7 @@ Reference 的数值步同时发布主字段、历史、控制序列、诊断与�
 
 CLI 的 `validate`、`plan` 和 `run` 共用版本化 Reference case 预检。`run` 装配现有 `Simulation` 与内部 Reference participant，并发布可核对的 accepted 数值摘要。 [case 格式与验证](reference-case.md)
 
-任何 `NEXORA_GPU_BACKEND` 值均被拒绝，旧 native CUDA 源文件休眠。OpenMP、CUDA/HIP 尚未实现。完整 SPH 求解器仍待验收，FVM/FEM/LBM/DEM/MBD 求解器、MPI halo 和持久 checkpoint 尚未实现。CI 先供应锁定的 Kokkos，再用本地安装验证 Serial。可选 MPI smoke 有独立配置。已运行的平台、配置和禁网记录见 [Serial CI 验证](serial-ci-validation.md)。
+WCSPH 通过已选择的 Kokkos 实例执行。CPU 默认使用 Serial，显式选择 OpenMP + Serial 包可用多线程步进。CUDA + Serial 配置通过匹配的 `nvcc_wrapper` 编译，同一求解器可显式使用 CUDA 设备内存与执行空间。版本、平台和实测范围见[后端验收](../../validation/sph/backend-portability.md)。HIP 仍待 AMD 实机验收。任何 `NEXORA_GPU_BACKEND` 值均被拒绝。完整 SPH 求解器仍待验收，FVM/FEM/LBM/DEM/MBD 求解器、MPI halo 和持久 checkpoint 尚未实现。CI 先供应锁定的 Kokkos，再用各自的本地安装验证 Serial 与 Linux/GCC OpenMP。可选 MPI smoke 有独立配置。已运行的平台、配置和禁网记录见 [Serial CI 验证](serial-ci-validation.md)。
 
 WCSPH 和 Reference 的主机函数使用原生 `try`，块后的 `NEXORA_SOLVER_CATCH` 将异常转换为 `Status` 或 `Result<T>`。WCSPH 用 `solver::raise` 报告领域错误，用 `solver::require` 传播已有的失败状态。私有目标 `nexora_solver_errors` 按构建配置控制错误位置与步进信息的输出。各配置沿用相同的错误码、发布与回滚逻辑。[错误处理用法](host-error-handling-plan.md) · [构建配置](build-and-validation.md#host-solver-error-diagnostics)
 
@@ -179,6 +180,6 @@ flowchart TD
 
 Phase 1 直接建立 Kokkos 基础及 SPH/FVM 代表性结构切片；完整方法、分布式数值及持久恢复按后续阶段关闭。CPU/CUDA 实机数值、生命周期和端到端性能都通过后才可宣称完整 P1。HIP 必须另有 AMD 实机证据。构建成功、诊断通过和运行验收是三个不同状态。
 
-首个 CUDA 构建按 [nvcc_wrapper/CXX 与安装消费契约](build-and-validation.md#cuda-build-contract)：锁定 Kokkos 的 CUDA+Serial、C++20、单一 GPU 架构，匹配的 wrapper/工具链用于 Nexora 和下游数值消费者；删除旧 `NEXORA_GPU_BACKEND`，从已验证的安装包推导构建组合。尚无 runner 配置或构建执行证据。
+首个 CUDA 构建按 [nvcc_wrapper/CXX 与安装消费契约](build-and-validation.md#cuda-build-contract)：锁定 Kokkos 的 CUDA+Serial、C++20、单一 GPU 架构，匹配的 wrapper/工具链用于 Nexora 和下游数值消费者；删除旧 `NEXORA_GPU_BACKEND`，从已验证的安装包推导构建组合。本次本地 CUDA 供应、安装消费和执行证据见[构建与验证](build-and-validation.md#cuda-build-contract)。
 
 本次授权涵盖旧 core 数值容器及 exec 层的提前清理；其余未授权范围按 [Phase 1 的具体变更包](phase-1-design-review.md#approval)执行。Kokkos 单一路线本身不再列为待决项。

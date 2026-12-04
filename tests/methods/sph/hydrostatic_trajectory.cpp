@@ -127,9 +127,10 @@ void run(int n, const std::filesystem::path& path) {
     // Escaped particles enlarge the occupied bounding box of the dense grid.
     // The admission limits bound its storage independently of physical inputs.
     constexpr std::size_t max_cells = 50000000;
-    constexpr sph::WcsphParticipant3D::ResourceLimits limits{64, 1024ULL * 1024 * 1024};
-    sph::WcsphParticipant3D participant(fluid.get(), max_cells, parameters, rest, initial_density,
-                                        fixed, ParticipantId{1}, limits);
+    using Participant = sph::BasicWcsphParticipant3D<Kokkos::DefaultExecutionSpace>;
+    constexpr Participant::ResourceLimits limits{64, 1024ULL * 1024 * 1024};
+    Participant participant(fluid.get(), max_cells, parameters, rest, initial_density, fixed,
+                            ParticipantId{1}, limits);
     Simulation sim(participant);
     const auto fail = [&](std::string context, const Status& status) {
         context += status.message();

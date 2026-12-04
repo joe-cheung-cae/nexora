@@ -11,14 +11,14 @@ generated C++ API reference covers installed headers and extension points.
   lifecycle. [step](@ref nexora::ParticipantIF::step) checks time-step admission
   before calling the implementation's protected
   [do_step](@ref nexora::ParticipantIF::do_step) extension point.
-- [WcsphParticipant3D](@ref nexora::sph::WcsphParticipant3D) owns the
-  [accepted state](@ref nexora::sph::WcsphState3D) and publishes its replacement
+- [WcsphParticipant3D](@ref nexora::sph::BasicWcsphParticipant3D) owns the
+  [accepted state](@ref nexora::sph::BasicWcsphState3D) and publishes its replacement
   after a successful step. Use
-  [visit_committed_rows](@ref nexora::sph::WcsphParticipant3D::visit_committed_rows)
-  or [read_committed_wall](@ref nexora::sph::WcsphParticipant3D::read_committed_wall)
+  [visit_committed_rows](@ref nexora::sph::BasicWcsphParticipant3D::visit_committed_rows)
+  or [read_committed_wall](@ref nexora::sph::BasicWcsphParticipant3D::read_committed_wall)
   to inspect that state. [WcsphStep3D](@ref nexora::sph::WcsphStep3D) owns
   reusable workspace, the derived grid cache, and the configured wall groups.
-  [release_workspace](@ref nexora::sph::WcsphParticipant3D::release_workspace)
+  [release_workspace](@ref nexora::sph::BasicWcsphParticipant3D::release_workspace)
   releases the workspace and grid cache between steps.
 - [SolidWallBoundary3D](@ref nexora::sph::SphBoundary::SolidWallBoundary3D)
   provides access to wall reference particles.
@@ -61,5 +61,5 @@ For example,
 [Simulation::participant_](@ref nexora::Simulation::participant_) borrows
 the caller's participant, [Simulation::time_](@ref nexora::Simulation::time_)
 stores the accepted clock by value, and
-[WcsphParticipant3D::accepted_](@ref nexora::sph::WcsphParticipant3D::accepted_)
+[WcsphParticipant3D::accepted_](@ref nexora::sph::BasicWcsphParticipant3D::accepted_)
 owns the accepted state exclusively.

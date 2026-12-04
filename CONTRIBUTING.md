@@ -4,7 +4,7 @@ Search [existing issues](https://github.com/joe-cheung-cae/nexora/issues) before
 
 ## Read the design boundary first
 
-The [architecture overview](docs/architecture/overview.md) is the authoritative entry point. The Serial CPU foundation, minimal reference state lifecycle, and managed Serial field binding and leases are implemented. See the [Phase 1 review](docs/architecture/phase-1-design-review.md) for the remaining tasks. C++20, CMake 3.25.2+, Ninja and a locally provisioned exact Kokkos 5.2.2 Serial-only package are required. See [build and validation](docs/architecture/build-and-validation.md) for acquisition and package requirements, and the [CPU foundation](docs/architecture/kokkos-cpu-slice-validation.md) and [reference lifecycle](docs/architecture/reference-lifecycle-validation.md) records for actual results.
+The [architecture overview](docs/architecture/overview.md) is the authoritative entry point. The Serial CPU foundation, minimal reference state lifecycle, and managed Serial field binding and leases are implemented. See the [Phase 1 review](docs/architecture/phase-1-design-review.md) for the remaining tasks. C++20, CMake 3.25.2+, Ninja and a locally provisioned exact Kokkos 5.2.2 package are required. Serial is the default. OpenMP + Serial and CUDA + Serial require an explicit matching `Kokkos_DIR`. See [build and validation](docs/architecture/build-and-validation.md) for acquisition and package requirements, and the [CPU foundation](docs/architecture/kokkos-cpu-slice-validation.md) and [reference lifecycle](docs/architecture/reference-lifecycle-validation.md) records for actual results.
 
 ## C++ formatting
 
@@ -51,9 +51,15 @@ The default `nexora::real` type is `float`; configure with `-DNEXORA_ENABLE_DOUB
 
 The same CTest suite checks Reference Euler convergence, requested-duration rounding, atomic step publication, retained const snapshots, numerical failure, and resource cleanup. The Reference method and participant are internal build targets. The installed CLI can check, plan, and execute [Reference cases](docs/architecture/reference-case.md). The `nexora_field_binding_tests` exercise native View binding, alias arbitration, and lease lifetime. The `nexora_transport_tests` exercise external ownership, explicit local packing, and per-consumer completion. The `nexora_transport_receive_tests` exercise stable-ID unpack and verify that validation failures preserve the destination. Installed-package tests cover the Simulation lifecycle, schema-only consumption, typed data headers, transitive Kokkos computation, and both time include paths. Keep every participant and retained snapshot inside the application's Kokkos runtime lifetime.
 
-The package is required offline; configuration does not download it. `nexora::data` propagates Kokkos; the new installed consumer uses only that exported Nexora target. Legacy exec exports and their bootstrap consumer have been removed. Use a clean install prefix when verifying the package: installing over an existing prefix does not remove obsolete headers or libraries. `NEXORA_GPU_BACKEND` is rejected for every value; the old native CUDA source is dormant. OpenMP and GPU profiles are future work. The `mpi-debug` preset retains an optional MPI C API smoke probe.
+The package is required offline; configuration does not download it. `nexora::data` propagates Kokkos; the new installed consumer uses only that exported Nexora target. Legacy exec exports and their bootstrap consumer have been removed. Use a clean install prefix when verifying the package: installing over an existing prefix does not remove obsolete headers or libraries. `NEXORA_GPU_BACKEND` is rejected for every value; the old native CUDA source is dormant. HIP awaits independent AMD hardware validation. The `mpi-debug` preset retains an optional MPI C API smoke probe.
 
 The [Serial validation runner](docs/architecture/serial-ci-validation.md) provisions the checksum-verified archives in a separate step, then uses the local Kokkos and GoogleTest packages for the dependency check, CTest, Decimal oracle and relocated package consumer. Routine validation uses float Debug and Release. The 24³ hydrostatic tank acceptance is paused. Re-enable it in float Release when the high-precision SPH algorithm is introduced. Use `--precisions float double` to additionally validate double, including for precision, packaging or merge acceptance. The double trajectory executable can be run manually for comparisons. Use matching Debug and Release Kokkos packages for MSVC. CI runs both precisions on Linux GCC, Linux Clang and Windows MSVC, with a separate float MPI smoke on Linux. See the runner record for the profiles actually executed.
+
+## OpenMP and CUDA validation
+
+Give Serial, OpenMP and CUDA distinct dependency prefixes, build directories and logs. The CPU validator accepts `--openmp` before `provision` or `verify`. Use `--precisions float double` and actual multi-thread execution for OpenMP. Set `NEXORA_TEST_OTHER_KOKKOS_DIR` to the opposite real installation when running the package tests. The Linux/GCC OpenMP CI job verifies both cross-profile rejections. [Offline CPU commands](docs/architecture/build-and-validation.md#cpu-provisioning-and-offline-replay)
+
+For CUDA, provision the locked archive with `tools/provision_cuda.py`, an NVIDIA architecture, `NVCC_WRAPPER_DEFAULT_COMPILER` and `CUDA_ROOT`. Select the installed `bin/nvcc_wrapper` as the CXX compiler in Nexora and downstream projects. `inspect-build` reports Kokkos devices, default execution space, CUDA architecture where applicable, and Reference's actual Serial space. The float and double CUDA package probes have executed on RTX 4070 with NVCC 12.5.40. For physical paths containing spaces, use the whitespace-free aliases documented in the build contract. Record compile, runtime, numerical and performance results separately. [CUDA commands and package evidence](docs/architecture/build-and-validation.md#cuda-offline-replay) · [SPH numerical evidence](validation/sph/backend-portability.md)
 
 ## API documentation
 
@@ -83,6 +89,12 @@ docs_checks_root=$(mktemp -d)
 python3 tools/validate_docs.py --kokkos-prefix "<kokkos-release-prefix>" \
   --work-dir "$docs_checks_root/builds" --logs "$docs_checks_root/logs"
 ```
+
+CI uses Doxygen 1.9.8. For a pre-provisioned binary, pass its full path with
+`--doxygen`. The maintainer layout and template declarations produced errors
+with Ubuntu 22.04's Doxygen 1.9.1. A complete local replay used a separately
+supplied upstream Doxygen 1.9.8 executable and the installed Graphviz 2.43.0
+in a network-disabled namespace on 2026-12-03.
 
 The validator uses clean float and double builds with `BUILD_TESTING=OFF`.
 It checks that an ordinary build leaves the API home page absent and that the

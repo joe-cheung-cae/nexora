@@ -135,7 +135,7 @@ struct TransportReceiver {
             const auto destination_index = mapping.value().old_to_new;
             using Policy = Kokkos::RangePolicy<Kokkos::Serial, Kokkos::IndexType<std::size_t>>;
             Kokkos::parallel_for(
-                "transport.unpack", Policy(exec, 0, entities), KOKKOS_LAMBDA(const std::size_t i) {
+                "transport.unpack", Policy(exec, 0, entities), [=](const std::size_t i) {
                     const auto row = destination_index(i);
                     if constexpr (ValueView::rank() == 1) {
                         destination(row) = payload(i, 0);
